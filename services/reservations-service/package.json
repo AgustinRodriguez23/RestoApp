@@ -17,15 +17,15 @@
     "test:integration": "jest --config jest-integration.json --runInBand --forceExit"
   },
   "dependencies": {
-    "@nestjs/common": "^11.2.11",
+    "@nestjs/common": "^11.2.12",
     "@nestjs/config": "^4.0.4",
-    "@nestjs/core": "^11.2.11",
+    "@nestjs/core": "^11.2.12",
     "@nestjs/jwt": "^11.0.2",
-    "@nestjs/platform-express": "^11.2.11",
+    "@nestjs/platform-express": "^11.2.12",
     "@nestjs/swagger": "^11.4.8",
     "@nestjs/typeorm": "^11.0.3",
     "class-transformer": "^0.5.1",
-    "amqplib": "^2.4.1",
+    "amqplib": "^2.4.3",
     "class-validator": "^0.15.1",
     "pg": "^8.12.0",
     "reflect-metadata": "^0.2.2",
@@ -35,7 +35,7 @@
   "devDependencies": {
     "@nestjs/cli": "^11.0.24",
     "@nestjs/schematics": "^11.1.0",
-    "@nestjs/testing": "^11.2.11",
+    "@nestjs/testing": "^11.2.12",
     "@types/express": "^5.0.6",
     "@types/jest": "^30.0.0",
     "@types/node": "^20.14.0",
