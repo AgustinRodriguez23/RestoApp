@@ -22,6 +22,16 @@ updates:
         update-types: [version-update:semver-major]
       - dependency-name: "@vitejs/plugin-react"
         update-types: [version-update:semver-major]
+      # TypeScript 7 es el compilador reescrito en Go: el CLI de Nest, ts-jest y TypeORM usan la API del compilador
+      # de la versión 5, así que con la 7 no compila ningún servicio (#77). Se sube cuando ese ecosistema la soporte.
+      - dependency-name: typescript
+        update-types: [version-update:semver-major]
+      # ESLint 10 va junto con @eslint/js 10 y eslint-plugin-react-hooks 7 (la 5 no lo soporta), y trae reglas nuevas
+      # en "recommended". Es una migración aparte, a mano y de una (#78 subía solo @eslint/js).
+      - dependency-name: eslint
+        update-types: [version-update:semver-major]
+      - dependency-name: "@eslint/js"
+        update-types: [version-update:semver-major]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
