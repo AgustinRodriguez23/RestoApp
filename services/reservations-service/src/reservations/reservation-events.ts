@@ -44,10 +44,14 @@ export interface ReservationDetails {
   partySize: number;
   /** Zona horaria en la que hay que mostrar `startsAt`. */
   timeZone: string;
+  /** El dueño del restaurante, para avisarle a él también. null en reservas anteriores a que se guardara. */
+  ownerId: string | null;
+  /** Quién reservó, para el aviso al dueño. null en reservas anteriores a que se guardara. */
+  customerName: string | null;
 }
 
 export function reservationDetails(
-  reservation: { restaurantName: string | null; startsAt: Date; partySize: number },
+  reservation: { restaurantName: string | null; startsAt: Date; partySize: number; ownerId: string | null; customerName: string | null },
   timeZone: string,
 ): ReservationDetails {
   return {
@@ -55,6 +59,8 @@ export function reservationDetails(
     startsAt: reservation.startsAt.toISOString(),
     partySize: reservation.partySize,
     timeZone,
+    ownerId: reservation.ownerId,
+    customerName: reservation.customerName,
   };
 }
 
@@ -69,6 +75,8 @@ export interface ReservationCancelledData extends ReservationDetails {
   customerId: string;
   restaurantId: string;
   reason: 'CANCELLED_BY_CUSTOMER' | 'CANCELLED_BY_OWNER' | 'PAYMENT_FAILED';
+  /** En qué estado estaba: al dueño solo le importa si se cae una reserva CONFIRMED (una mesa con la que contaba). */
+  previousStatus: 'PENDING_PAYMENT' | 'CONFIRMED';
   refundable: boolean;
   /** 0 = la reserva no tenía seña: payments-service no tiene nada que anular ni devolver. */
   depositCents: number;

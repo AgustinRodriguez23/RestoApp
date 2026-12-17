@@ -60,6 +60,8 @@ const reservation = (overrides: Partial<Reservation> = {}): Reservation =>
     restaurantId: RID,
     tableNumber: 2,
     customerId: 'cust-1',
+    customerName: 'Ana Pérez',
+    ownerId: 'owner-1',
     restaurantName: 'La Parrilla',
     partySize: 3,
     startsAt: FUTURE_START,
@@ -210,6 +212,11 @@ describe('ReservationsService', () => {
     it('guarda el nombre del restaurante (para las notificaciones)', async () => {
       await service.create(customer, dto());
       expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ restaurantName: 'La Parrilla' }));
+    });
+
+    it('guarda el dueño del restaurante (para avisarle)', async () => {
+      await service.create(customer, dto());
+      expect(repo.create).toHaveBeenCalledWith(expect.objectContaining({ ownerId: 'owner-1' }));
     });
 
     it('si el restaurante no trae nombre guarda null en vez de un texto vacío', async () => {
@@ -514,6 +521,7 @@ describe('ReservationsService', () => {
         customerId: 'cust-1',
         restaurantId: RID,
         reason: 'CANCELLED_BY_CUSTOMER',
+        previousStatus: 'CONFIRMED',
         refundable: true, // faltan más de 24 h
         depositCents: 15000,
         // datos para mostrar en la notificación, sin que quien consume tenga que llamar a otro servicio
@@ -521,7 +529,19 @@ describe('ReservationsService', () => {
         startsAt: FUTURE_START.toISOString(),
         partySize: 3,
         timeZone: policy.timeZone,
+        // y para avisarle también al dueño
+        ownerId: 'owner-1',
+        customerName: 'Ana Pérez',
       });
+    });
+
+    it('cancelar una reserva sin pagar lo dice en previousStatus (al dueño no le cambia nada)', async () => {
+      repo.findOneBy.mockResolvedValueOnce(reservation({ status: PENDING_PAYMENT, depositCents: 15000 })).mockResolvedValueOnce(cancelled);
+      repo.update.mockResolvedValue({ affected: 1 });
+
+      await service.cancel(RES_ID, customer);
+
+      expect(outbox.enqueue.mock.calls[0][2]).toMatchObject({ previousStatus: 'PENDING_PAYMENT' });
     });
 
     it('cancelar con menos de 24 h de anticipación NO es reembolsable', async () => {

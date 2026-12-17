@@ -58,6 +58,8 @@ export class ReservationExpirationService implements OnModuleInit, OnModuleDestr
         restaurant_name: string | null;
         starts_at: Date | string;
         party_size: number;
+        owner_id: string | null;
+        customer_name: string | null;
       }>;
       for (const row of rows) {
         await this.outbox.enqueue(manager, ReservationEvents.EXPIRED, {
@@ -68,6 +70,8 @@ export class ReservationExpirationService implements OnModuleInit, OnModuleDestr
           startsAt: new Date(row.starts_at).toISOString(),
           partySize: row.party_size,
           timeZone: this.policy.timeZone,
+          ownerId: row.owner_id,
+          customerName: row.customer_name,
         } satisfies ReservationExpiredData);
       }
       if (rows.length > 0) this.logger.log(`${rows.length} reserva(s) vencida(s) por falta de pago: ${rows.map((r) => r.id).join(', ')}`);

@@ -11,9 +11,10 @@
 import { ConfigService } from '@nestjs/config';
 import { DataSource, DataSourceOptions } from 'typeorm';
 import { typeOrmOptions } from '../database.config';
+import { migrations } from './index';
 
 const PREFIX = `it_mig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-const INITIAL = 'InitialSchema1761700000000';
+const ALL = ['InitialSchema1761700000000', 'ReservationOwner1795600000000'];
 
 describe('migraciones de reservations-service (PostgreSQL real)', () => {
   let admin: DataSource;
@@ -72,7 +73,7 @@ describe('migraciones de reservations-service (PostgreSQL real)', () => {
 
     const applied = await ds.runMigrations();
 
-    expect(applied.map((migration) => migration.name)).toEqual([INITIAL]);
+    expect(applied.map((migration) => migration.name)).toEqual(ALL);
     expect(await pendingChanges(ds)).toEqual([]);
     const [constraint] = await ds.query(
       `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'reservations_no_overlap'
@@ -89,7 +90,8 @@ describe('migraciones de reservations-service (PostgreSQL real)', () => {
     const ds = await connect(schema);
     await ds.runMigrations();
 
-    await ds.undoLastMigration();
+    // undoLastMigration revierte de a una: se repite tantas veces como migraciones haya
+    for (let i = 0; i < ALL.length; i++) await ds.undoLastMigration();
 
     expect(await leftovers(ds, schema)).toEqual([]);
     await ds.runMigrations();
@@ -111,8 +113,27 @@ describe('migraciones de reservations-service (PostgreSQL real)', () => {
     const ds = await connect(schema);
     const applied = await ds.runMigrations();
 
-    expect(applied.map((migration) => migration.name)).toEqual([INITIAL]);
+    expect(applied.map((migration) => migration.name)).toEqual(ALL);
     expect(await pendingChanges(ds)).toEqual([]);
     expect(await ds.query('SELECT customer_id FROM reservations')).toEqual([{ customer_id: 'c1' }]);
+  });
+
+  it('en una base que ya tenía la primera migración, agrega owner_id y las reservas existentes quedan con null', async () => {
+    const schema = `${PREFIX}_owner`;
+    // Como producción antes de este cambio: solo la migración inicial, con una reserva
+    const old = await connect(schema, { migrations: migrations.slice(0, 1) });
+    await old.runMigrations();
+    await old.query(
+      `INSERT INTO reservations (restaurant_id, table_number, customer_id, party_size, starts_at, ends_at)
+       VALUES ('64b7f0c2a1b2c3d4e5f60718', 1, 'c1', 2, now(), now() + interval '2 hours')`,
+    );
+    await old.destroy();
+
+    const ds = await connect(schema);
+    const applied = await ds.runMigrations();
+
+    expect(applied.map((migration) => migration.name)).toEqual([ALL[1]]);
+    expect(await pendingChanges(ds)).toEqual([]);
+    expect(await ds.query('SELECT customer_id, owner_id FROM reservations')).toEqual([{ customer_id: 'c1', owner_id: null }]);
   });
 });

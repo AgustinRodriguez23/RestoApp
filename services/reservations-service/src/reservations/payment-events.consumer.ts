@@ -121,6 +121,7 @@ export class PaymentEventsConsumer implements OnModuleInit {
       customerId: reservation.customerId,
       restaurantId: reservation.restaurantId,
       reason: 'PAYMENT_FAILED',
+      previousStatus: 'PENDING_PAYMENT',
       refundable: false,
       depositCents: reservation.depositCents,
       ...reservationDetails(reservation, this.policy.timeZone),

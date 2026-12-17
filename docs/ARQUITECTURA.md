@@ -770,6 +770,13 @@ Cuando una reserva cambia de estado por algo que el cliente **no hizo él mismo*
 | `reservation.expired` | «Tu reserva venció» |
 | `reservation.cancelled` por el propio cliente | *(nada: lo hizo él)* |
 | `payment.refunded` (de payments) | «Te devolvimos la seña», con el monto y el motivo: canceló con tiempo, canceló el restaurante, o pagó cuando la reserva ya no estaba activa |
+
+Al **dueño del restaurante** le llegan dos avisos, que lo llevan al panel:
+
+| Evento | Aviso al dueño |
+|---|---|
+| `reservation.confirmed` | «Nueva reserva»: quién, cuántos, dónde y cuándo |
+| `reservation.cancelled` por el cliente, si estaba **confirmada** | «Cancelaron una reserva … La mesa quedó libre.» Si nunca se pagó, la mesa no estaba realmente tomada y no se avisa |
 | `owner-request.approved` (de auth) | «Ya sos dueño de restaurante», con link a «Quiero ser dueño», que renueva el token |
 | `owner-request.rejected` (de auth) | «Tu solicitud no fue aprobada», con el motivo |
 
@@ -787,6 +794,8 @@ Cada origen tiene su cola (`notifications-service.reservations` y `notifications
 - **Los eventos llevan los datos para armar el mensaje** (nombre del restaurante, fecha, personas, zona horaria). Así `notifications` no llama a nadie por HTTP ni depende de que otro servicio esté en pie. El cambio fue **aditivo**: `payments` ignora los campos nuevos. Con `payment.refunded` pasó lo mismo al revés: payments le sumó `customerId` y `currency`. El aviso de la devolución no nombra al restaurante ni la fecha, porque payments no los guarda. Para eso habría que copiarlos al pago, y el aviso se entiende igual porque lleva a «Mis reservas».
 - **La devolución tiene su propio aviso**, aparte de «El restaurante canceló tu reserva». Ese aviso promete la devolución, y este confirma que se hizo. Cuando cancela el propio cliente, la cancelación no se avisa (la hizo él), pero la devolución sí: es plata que vuelve.
 - **Idempotencia con un índice único**: RabbitMQ entrega «al menos una vez», así que un evento puede llegar dos veces. El índice único de `eventId` hace que solo cree una notificación; el segundo intento da error `E11000`, que se trata como «ya procesado» y no como falla.
+- **Un evento, dos destinatarios, sin migrar el índice.** El aviso al dueño se guarda con la clave `<id del evento>:owner`, y el del cliente con el id del evento como siempre. Cambiar el índice único a `(eventId, userId)` también servía, pero en Mongo habría obligado a borrar el índice viejo a mano en producción. Si la base se cae entre un aviso y el otro, el mensaje se reintenta: el que ya estaba da «duplicado» y se guarda el que faltaba.
+- **El dueño viaja en el evento.** reservations-service guarda el `ownerId` en la reserva al crearla (ya le pide el restaurante a restaurants-service para elegir la mesa) y lo manda en los eventos, junto con el nombre del cliente. Las reservas anteriores a ese cambio quedaron con `owner_id` en `null` y no avisan al dueño. La cancelación también dice en qué estado estaba la reserva (`previousStatus`), porque al dueño solo le importa si se cae una que estaba paga.
 - **Privacidad**: todo se filtra por el `sub` del JWT. La notificación de otra persona responde 404 (igual que una inexistente), para no revelar que existe.
 - **Se borran solas a los 90 días** (índice TTL de Mongo): una bandeja no es un historial.
 - **La campanita consulta cada 30 s** (polling), solo con sesión y con la pestaña visible. No hay websockets: para un contador alcanza y es mucho más simple.
@@ -799,12 +808,12 @@ Cada origen tiene su cola (`notifications-service.reservations` y `notifications
 - Integración contra **RabbitMQ real** (9): evento → notificación, duplicados, reintento ante fallo transitorio, DLQ con el motivo y eventos que no le interesan al servicio.
 - Verificaciones de que los tests detectan regresiones (rompiendo a propósito la idempotencia y el filtro por usuario).
 - Frontend: 8 tests nuevos (campanita, lista, marcar una/todas, filtro, error) y revisión visual a 320, 390 y 1280 px.
-- Punta a punta (`e2e/saga.e2e.mjs`, sección 12): pago aprobado, rechazado, cancelación del dueño, cancelación propia con y sin seña pagada y los avisos de devolución, contra el sistema completo. La sección 14 prueba los avisos de la solicitud para ser dueño, de auth a la bandeja.
+- Punta a punta (`e2e/saga.e2e.mjs`, sección 12): pago aprobado, rechazado, cancelación del dueño, cancelación propia con y sin seña pagada, los avisos de devolución y los del dueño, contra el sistema completo. La sección 14 prueba los avisos de la solicitud para ser dueño, de auth a la bandeja.
 
 ### Limitaciones conocidas
 
 - **Los tests de integración no incluyen MongoDB**: simulan la bandeja en memoria. El comportamiento real de Mongo (índice único, TTL, `updateMany`) solo lo prueba la sección 12 del e2e con `docker compose`.
-- No hay avisos para el dueño del local: los eventos de reservas no dicen quién es, y hoy cada evento avisa a una sola persona (el índice único de `eventId`).
+- Al dueño no se le avisan las reservas vencidas ni las de pago rechazado: nunca ocuparon una mesa de verdad.
 - Solo bandeja en la app: sin email ni push.
 - El código de mensajería (conexión a RabbitMQ, sobre del evento, reintentos) está **copiado** en cada servicio. Un paquete compartido está pendiente.
 

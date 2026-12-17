@@ -28,6 +28,7 @@ Por dentro es un sistema de **microservicios** con NestJS que se coordinan por e
 - **Gestionar sus locales**: crear, editar y eliminar restaurantes, con sus mesas y horarios.
 - **Armar la carta**: agregar, editar, pausar y quitar platos.
 - **Ver las reservas del local**, con un resumen del día por estado, marcar si el cliente vino o no y cancelar (en ese caso la seña se devuelve siempre).
+- **Enterarse al instante** en la campanita cuando entra una reserva nueva o un cliente cancela una que estaba confirmada.
 
 **Como administrador**
 
