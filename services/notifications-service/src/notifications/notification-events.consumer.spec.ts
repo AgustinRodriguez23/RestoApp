@@ -35,6 +35,34 @@ describe('NotificationEventsConsumer', () => {
     );
   });
 
+  describe('un evento que avisa a dos personas (cliente y dueño)', () => {
+    const withOwner = { ...data, ownerId: 'owner-1', customerName: 'Ana Pérez' };
+
+    it('guarda los dos, cada uno con su clave', async () => {
+      notifications.createFromEvent.mockResolvedValue('created');
+      await expect(build().handle(envelope('reservation.confirmed', withOwner))).resolves.toBe('processed');
+      expect(notifications.createFromEvent.mock.calls.map(([key, draft]) => [key, draft.userId])).toEqual([
+        ['evt-1', 'cust-1'],
+        ['evt-1:owner', 'owner-1'],
+      ]);
+    });
+
+    it('reintentado después de guardar solo el primero: completa el que faltaba y cuenta como procesado', async () => {
+      notifications.createFromEvent.mockResolvedValueOnce('duplicate').mockResolvedValueOnce('created');
+      await expect(build().handle(envelope('reservation.confirmed', withOwner))).resolves.toBe('processed');
+    });
+
+    it('si los dos ya estaban, es un duplicado', async () => {
+      notifications.createFromEvent.mockResolvedValue('duplicate');
+      await expect(build().handle(envelope('reservation.confirmed', withOwner))).resolves.toBe('duplicate');
+    });
+
+    it('si falla el segundo, el error se propaga para que el mensaje se reintente', async () => {
+      notifications.createFromEvent.mockResolvedValueOnce('created').mockRejectedValueOnce(new Error('mongo caído'));
+      await expect(build().handle(envelope('reservation.confirmed', withOwner))).rejects.toThrow('mongo caído');
+    });
+  });
+
   it('el aviso de una solicitud aprobada se guarda sin reserva ni restaurante', async () => {
     notifications.createFromEvent.mockResolvedValue('created');
     await build().handle(envelope('owner-request.approved', { requestId: 'req-1', userId: 'user-1', restaurantName: 'La Esquina' }));

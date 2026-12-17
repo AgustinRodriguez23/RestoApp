@@ -56,9 +56,9 @@ describe('NotificationsPage', () => {
     expect(screen.getByRole('heading', { name: /Reserva vencida/ })).not.toHaveTextContent('Sin leer');
   });
 
-  it('cada aviso lleva a su pantalla: los de reservas a "Mis reservas", los de la solicitud a "Quiero ser dueño"', async () => {
+  it('cada aviso lleva a su pantalla: reservas a "Mis reservas", la solicitud a "Quiero ser dueño", los del dueño al panel', async () => {
     mockApi({
-      'GET /notifications/unread-count': { body: { count: 2 } },
+      'GET /notifications/unread-count': { body: { count: 3 } },
       'GET /notifications': {
         body: page(
           [
@@ -70,8 +70,9 @@ describe('NotificationsPage', () => {
               reservationId: null,
               restaurantId: null,
             }),
+            notification({ id: '64b7f0c2a1b2c3d4e5f60004', type: 'OWNER_NEW_RESERVATION', title: 'Nueva reserva' }),
           ],
-          2,
+          3,
         ),
       },
     });
@@ -81,6 +82,8 @@ describe('NotificationsPage', () => {
     expect(within(approved).getByRole('link', { name: 'Ver mi solicitud' })).toHaveAttribute('href', '/quiero-ser-dueno');
     const confirmed = screen.getByRole('heading', { name: /Reserva confirmada/ }).closest('li') as HTMLElement;
     expect(within(confirmed).getByRole('link', { name: 'Ver mis reservas' })).toHaveAttribute('href', '/reservas');
+    const forOwner = screen.getByRole('heading', { name: /Nueva reserva/ }).closest('li') as HTMLElement;
+    expect(within(forOwner).getByRole('link', { name: 'Ver el panel' })).toHaveAttribute('href', '/panel');
   });
 
   it('marca una como leída y refresca la lista', async () => {

@@ -458,6 +458,10 @@ async function main() {
     const confirmed = (await inbox()).data.find((n) => n.reservationId === ok.id);
     check('llega "Reserva confirmada" con el nombre del restaurante', confirmed?.type === 'RESERVATION_CONFIRMED' && confirmed.body.includes('E2E Resto'), JSON.stringify(confirmed));
     check('nace sin leer', confirmed?.read === false && confirmed?.readAt === null);
+    // ...y al dueño del restaurante le llega "Nueva reserva" (el mismo evento, otro destinatario)
+    const ownerNotice = async (id, type) => (await inbox('?limit=50', owner)).data.find((n) => n.reservationId === id && n.type === type);
+    const newForOwner = await waitFor('aviso de reserva nueva al dueño', () => ownerNotice(ok.id, 'OWNER_NEW_RESERVATION'));
+    check('al dueño le llega "Nueva reserva" con quién reservó', newForOwner.title === 'Nueva reserva' && newForOwner.body.includes('E2E Resto'), JSON.stringify(newForOwner));
 
     // b) pago rechazado → "No se pudo cobrar la seña"
     const bad = (await reserve(slot(day, '14:00'), {}, buyer)).body;
@@ -488,6 +492,8 @@ async function main() {
     const selfRefund = await waitFor('aviso de seña devuelta (canceló el cliente)', () => refundOf(paidMine.id));
     check('llega "Te devolvimos la seña" con el monto', /Cancelaste con tiempo, así que te devolvimos los \$\s?[\d.]+ de la seña\./.test(selfRefund?.body ?? ''), JSON.stringify(selfRefund));
     check('y no llega un aviso de cancelación', !(await inbox()).data.some((n) => n.reservationId === paidMine.id && n.type.startsWith('RESERVATION_CANCELLED')));
+    const cancelledForOwner = await waitFor('aviso al dueño de reserva cancelada', () => ownerNotice(paidMine.id, 'OWNER_RESERVATION_CANCELLED'));
+    check('al dueño sí: "Cancelaron una reserva" y la mesa quedó libre', cancelledForOwner.body.includes('La mesa quedó libre'), JSON.stringify(cancelledForOwner));
 
     // d) cancelar uno mismo NO genera aviso (lo hizo la propia persona)
     const mine = (await reserve(slot(day, '18:00'), {}, buyer)).body;
@@ -495,6 +501,7 @@ async function main() {
     await waitStatus(mine.id, 'CANCELLED', buyer);
     await new Promise((r) => setTimeout(r, 1500)); // margen para que un evento erróneo llegara
     check('cancelar uno mismo no genera notificación', !(await inbox()).data.some((n) => n.reservationId === mine.id));
+    check('y al dueño tampoco: nunca estuvo paga', !(await inbox('?limit=50', owner)).data.some((n) => n.reservationId === mine.id));
 
     // e) bandeja: orden, conteo, privacidad, marcar como leída
     const all = await inbox();

@@ -1,5 +1,5 @@
 import { EventEnvelope, PoisonMessageError } from '../messaging/event-envelope';
-import { buildNotification, formatMoney, formatWhen } from './notification-templates';
+import { buildNotification, buildNotifications, buildOwnerNotification, formatMoney, formatWhen } from './notification-templates';
 
 const envelope = (type: string, data: Record<string, unknown>): EventEnvelope => ({
   id: 'evt-1',
@@ -174,6 +174,65 @@ describe('buildNotification', () => {
 
     it('sin customerId (un payments-service viejo) va a la DLQ: no se sabe a quién avisar', () => {
       expect(() => buildNotification(envelope('payment.refunded', { ...refunded, customerId: undefined }))).toThrow(PoisonMessageError);
+    });
+  });
+
+  describe('avisos para el dueño', () => {
+    const withOwner = { ...base, ownerId: 'owner-1', customerName: 'Ana Pérez' };
+    const cancelledByCustomer = { ...withOwner, reason: 'CANCELLED_BY_CUSTOMER', previousStatus: 'CONFIRMED', refundable: true, depositCents: 800000 };
+
+    it('reserva confirmada: dos avisos, el del cliente con el id del evento y el del dueño con ":owner"', () => {
+      const drafts = buildNotifications(envelope('reservation.confirmed', withOwner));
+      expect(drafts.map((d) => [d.key, d.draft.userId, d.draft.type])).toEqual([
+        ['evt-1', 'cust-1', 'RESERVATION_CONFIRMED'],
+        ['evt-1:owner', 'owner-1', 'OWNER_NEW_RESERVATION'],
+      ]);
+      expect(drafts[1].draft).toMatchObject({
+        title: 'Nueva reserva',
+        body: 'Ana Pérez reservó una mesa para 4 personas en La Parrilla el sábado 31 de octubre a las 21:30.',
+        reservationId: 'res-1',
+        restaurantId: 'rest-1',
+      });
+    });
+
+    it('el cliente cancela una reserva confirmada: al dueño le avisa que la mesa quedó libre (al cliente, nada)', () => {
+      const drafts = buildNotifications(envelope('reservation.cancelled', cancelledByCustomer));
+      expect(drafts).toHaveLength(1);
+      expect(drafts[0]).toMatchObject({
+        key: 'evt-1:owner',
+        draft: {
+          userId: 'owner-1',
+          type: 'OWNER_RESERVATION_CANCELLED',
+          title: 'Cancelaron una reserva',
+          body: 'Ana Pérez canceló su reserva de 4 personas en La Parrilla del sábado 31 de octubre a las 21:30. La mesa quedó libre.',
+        },
+      });
+    });
+
+    it.each([
+      ['el cliente canceló una que nunca pagó', { ...cancelledByCustomer, previousStatus: 'PENDING_PAYMENT' }],
+      ['un evento sin previousStatus (de antes de este cambio)', { ...cancelledByCustomer, previousStatus: undefined }],
+      ['canceló el propio dueño', { ...cancelledByCustomer, reason: 'CANCELLED_BY_OWNER' }],
+      ['el pago fue rechazado', { ...cancelledByCustomer, reason: 'PAYMENT_FAILED', previousStatus: 'PENDING_PAYMENT' }],
+    ])('cancelación sin aviso al dueño: %s', (_label, data) => {
+      expect(buildOwnerNotification(envelope('reservation.cancelled', data))).toBeNull();
+    });
+
+    it.each([
+      ['una reserva vieja, sin dueño guardado', { ...base, customerName: 'Ana Pérez' }],
+      ['el dueño reservó en su propio local', { ...withOwner, ownerId: 'cust-1' }],
+    ])('confirmada sin aviso al dueño: %s', (_label, data) => {
+      expect(buildOwnerNotification(envelope('reservation.confirmed', data))).toBeNull();
+    });
+
+    it('vencidas y devoluciones no le avisan al dueño', () => {
+      expect(buildOwnerNotification(envelope('reservation.expired', withOwner))).toBeNull();
+      expect(buildOwnerNotification(envelope('payment.refunded', { ...withOwner, amountCents: 800000 }))).toBeNull();
+    });
+
+    it('sin nombre del cliente ni del restaurante, el mensaje se arma igual', () => {
+      const draft = buildOwnerNotification(envelope('reservation.confirmed', { reservationId: 'res-1', customerId: 'cust-1', ownerId: 'owner-1' }));
+      expect(draft?.body).toBe('Un cliente reservó una mesa en tu restaurante.');
     });
   });
 

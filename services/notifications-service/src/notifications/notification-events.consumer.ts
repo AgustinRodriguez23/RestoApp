@@ -2,7 +2,7 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventConsumers } from '../messaging/event-consumers.service';
 import { EventEnvelope } from '../messaging/event-envelope';
-import { buildNotification, NOTIFIABLE_EVENTS, OWNER_REQUEST_EVENTS } from './notification-templates';
+import { buildNotifications, NOTIFIABLE_EVENTS, OWNER_REQUEST_EVENTS } from './notification-templates';
 import { NotificationsService } from './notifications.service';
 
 export const NOTIFICATIONS_CONSUMER = 'notifications-service.reservations';
@@ -42,10 +42,17 @@ export class NotificationEventsConsumer implements OnModuleInit {
     await this.consumers.register({ ...common, name: this.ownerRequestsQueueName, bindings: [...OWNER_REQUEST_EVENTS] });
   }
 
+  /**
+   * Un evento puede avisar a una persona, a dos (cliente y dueño) o a nadie. Si se cae la base entre un aviso y el
+   * otro, el mensaje se reintenta: el que ya estaba guardado da 'duplicate' y se guarda el que faltaba.
+   */
   async handle(envelope: EventEnvelope): Promise<'processed' | 'duplicate'> {
-    const draft = buildNotification(envelope); // lanza PoisonMessageError si el evento no sirve nunca
-    if (!draft) return 'processed'; // nada que avisar (ej: la cancelación la hizo el propio cliente)
-    const result = await this.notifications.createFromEvent(envelope.id, draft);
-    return result === 'created' ? 'processed' : 'duplicate';
+    const drafts = buildNotifications(envelope); // lanza PoisonMessageError si el evento no sirve nunca
+    if (drafts.length === 0) return 'processed'; // nada que avisar (ej: el cliente canceló una reserva sin pagar)
+    let created = false;
+    for (const { key, draft } of drafts) {
+      if ((await this.notifications.createFromEvent(key, draft)) === 'created') created = true;
+    }
+    return created ? 'processed' : 'duplicate';
   }
 }

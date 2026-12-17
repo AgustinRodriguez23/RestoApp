@@ -7,10 +7,13 @@ import { formatDay, formatTime } from '../lib/format';
 
 /**
  * A dónde lleva cada aviso. Los de la solicitud van a «Quiero ser dueño» y no al panel: con el token de antes de la
- * aprobación el panel todavía no se abre, y esa pantalla es la que pide el token nuevo.
+ * aprobación el panel todavía no se abre, y esa pantalla es la que pide el token nuevo. Los avisos para el dueño
+ * (reserva nueva, cancelada) van al panel, donde están las reservas de su local.
  */
 function destination(type: AppNotification['type']) {
-  return type.startsWith('OWNER_REQUEST_') ? { to: '/quiero-ser-dueno', label: 'Ver mi solicitud' } : { to: '/reservas', label: 'Ver mis reservas' };
+  if (type.startsWith('OWNER_REQUEST_')) return { to: '/quiero-ser-dueno', label: 'Ver mi solicitud' };
+  if (type.startsWith('OWNER_')) return { to: '/panel', label: 'Ver el panel' };
+  return { to: '/reservas', label: 'Ver mis reservas' };
 }
 
 function NotificationItem({ notification }: { notification: AppNotification }) {

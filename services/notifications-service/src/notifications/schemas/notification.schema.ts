@@ -8,6 +8,8 @@ export const NOTIFICATION_TYPES = [
   'RESERVATION_PAYMENT_FAILED',
   'RESERVATION_EXPIRED',
   'DEPOSIT_REFUNDED',
+  'OWNER_NEW_RESERVATION',
+  'OWNER_RESERVATION_CANCELLED',
   'OWNER_REQUEST_APPROVED',
   'OWNER_REQUEST_REJECTED',
 ] as const;
@@ -23,8 +25,9 @@ export class Notification {
   userId: string;
 
   /**
-   * Id del evento que la originó. El índice ÚNICO de este campo es la idempotencia: RabbitMQ entrega "al menos una vez",
-   * así que un mismo evento puede llegar dos veces, pero solo puede crear una notificación. Cada evento avisa a una sola persona.
+   * Id del evento que la originó (en el aviso al dueño, `<id>:owner`). El índice ÚNICO de este campo es la
+   * idempotencia: RabbitMQ entrega "al menos una vez", así que un mismo evento puede llegar dos veces, pero solo puede
+   * crear un aviso por destinatario. El sufijo evita cambiar el índice (y migrarlo en Mongo) para avisar a dos personas.
    */
   @Prop({ required: true })
   eventId: string;

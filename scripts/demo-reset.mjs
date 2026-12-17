@@ -186,12 +186,16 @@ async function resetCustomer(credentials) {
       }
     }
   }
-  console.log(`cliente de demo: ${cancelled} reservas por venir canceladas`);
+  // Lo que dejaron los visitantes del día (confirmaciones, devoluciones), leído: el próximo arranca con la campanita en 0
+  const { updated: read } = await http('POST', '/notifications/read-all', { token });
+  console.log(`cliente de demo: ${cancelled} reservas por venir canceladas, ${read} avisos marcados como leídos`);
 }
 
 /** Deja al dueño de demo con el restaurante modelo y nada más. */
 async function resetOwner(credentials) {
   const token = await login(credentials);
+  // Los avisos de días anteriores, leídos: así la campanita muestra solo las reservas que la agenda crea esta noche
+  const { updated: read } = await http('POST', '/notifications/read-all', { token });
   const mine = await http('GET', '/owner/restaurants', { token });
 
   // Se conserva el primero que se llame como el modelo (aunque alguien le haya cambiado todo lo demás)
@@ -216,7 +220,7 @@ async function resetOwner(credentials) {
 
   console.log(
     `dueño de demo: restaurante modelo ${keep ? 'corregido' : 'creado'} (${id}), ${extra.length} restaurantes de más borrados, ` +
-      `carta recargada (${items.length} platos borrados, ${MODEL_MENU.length} creados)`,
+      `carta recargada (${items.length} platos borrados, ${MODEL_MENU.length} creados), ${read} avisos marcados como leídos`,
   );
   return { token, restaurantId: id };
 }

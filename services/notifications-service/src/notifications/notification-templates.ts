@@ -37,6 +37,17 @@ interface ReservationEventData {
   /** Solo en payment.refunded. */
   amountCents?: unknown;
   currency?: unknown;
+  /** Para el aviso al dueño (eventos de reservas creadas desde que se guarda el dueño). */
+  ownerId?: unknown;
+  customerName?: unknown;
+  /** Solo en reservation.cancelled: en qué estado estaba la reserva. */
+  previousStatus?: unknown;
+}
+
+/** Un aviso listo para guardar, con su clave de idempotencia. */
+export interface KeyedDraft {
+  key: string;
+  draft: NotificationDraft;
 }
 
 const text = (value: unknown): string | undefined => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
@@ -173,6 +184,60 @@ export function buildNotification(envelope: EventEnvelope): NotificationDraft | 
     default:
       throw new PoisonMessageError(`tipo de evento no soportado: ${envelope.type}`);
   }
+}
+
+/**
+ * Todos los avisos que genera un evento: el de la persona que reservó y, en algunos eventos de reservas, el del dueño
+ * del restaurante. Cada uno tiene su clave de idempotencia: el id del evento para el primero y `<id>:owner` para el
+ * del dueño. Así un evento repetido no duplica ninguno, con el mismo índice único de siempre.
+ * Lanza PoisonMessageError igual que buildNotification.
+ */
+export function buildNotifications(envelope: EventEnvelope): KeyedDraft[] {
+  const drafts: KeyedDraft[] = [];
+  const forCustomer = buildNotification(envelope);
+  if (forCustomer) drafts.push({ key: envelope.id, draft: forCustomer });
+  const forOwner = buildOwnerNotification(envelope);
+  if (forOwner) drafts.push({ key: `${envelope.id}:owner`, draft: forOwner });
+  return drafts;
+}
+
+/**
+ * El aviso para el dueño del restaurante, o null. Solo dos casos, lo que le cambia la noche:
+ * - reserva nueva (confirmada, o sea con la seña paga);
+ * - el cliente canceló una reserva que estaba confirmada (si nunca la pagó, la mesa no estaba realmente tomada).
+ * Sin dueño en el evento (reservas de antes de que se guardara) no hay a quién avisar. Si el dueño reservó en su
+ * propio local, ya se entera por el aviso de cliente.
+ */
+export function buildOwnerNotification(envelope: EventEnvelope): NotificationDraft | null {
+  if (!envelope.type.startsWith('reservation.')) return null;
+  const data = (envelope.data ?? {}) as ReservationEventData;
+  const ownerId = text(data.ownerId);
+  const reservationId = text(data.reservationId);
+  if (!ownerId || !reservationId || ownerId === text(data.customerId)) return null;
+
+  const who = text(data.customerName) ?? 'Un cliente';
+  const restaurant = text(data.restaurantName) ?? 'tu restaurante';
+  const when = formatWhen(data.startsAt, data.timeZone);
+  const size = people(data.partySize);
+  const base = { userId: ownerId, reservationId, restaurantId: text(data.restaurantId) ?? '' };
+
+  if (envelope.type === 'reservation.confirmed') {
+    return {
+      ...base,
+      type: 'OWNER_NEW_RESERVATION',
+      title: 'Nueva reserva',
+      body: `${who} reservó una mesa${size ? ` para ${size}` : ''} en ${restaurant}${when ? ` el ${when}` : ''}.`,
+    };
+  }
+  if (envelope.type === 'reservation.cancelled' && data.reason === 'CANCELLED_BY_CUSTOMER' && data.previousStatus === 'CONFIRMED') {
+    return {
+      ...base,
+      type: 'OWNER_RESERVATION_CANCELLED',
+      title: 'Cancelaron una reserva',
+      body: `${who} canceló su reserva${size ? ` de ${size}` : ''} en ${restaurant}${when ? ` del ${when}` : ''}. La mesa quedó libre.`,
+    };
+  }
+  return null;
 }
 
 interface OwnerRequestEventData {
