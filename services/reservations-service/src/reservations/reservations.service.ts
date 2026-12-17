@@ -123,6 +123,7 @@ export class ReservationsService {
               customerId: user.sub,
               customerName: user.name?.slice(0, 100) ?? null,
               restaurantName: restaurant.name ? restaurant.name.slice(0, 100) : null,
+              ownerId: restaurant.ownerId,
               partySize: dto.partySize,
               startsAt,
               endsAt,
@@ -240,6 +241,8 @@ export class ReservationsService {
     }
 
     const byOwner = user.sub !== reservation.customerId;
+    // assertTransition ya garantizó que viene de uno de estos dos (los únicos que se pueden cancelar)
+    const previousStatus = reservation.status as ReservationCancelledData['previousStatus'];
     return this.applyTransition(
       reservation,
       ReservationStatus.CANCELLED,
@@ -250,6 +253,7 @@ export class ReservationsService {
           customerId: reservation.customerId,
           restaurantId: reservation.restaurantId,
           reason: byOwner ? 'CANCELLED_BY_OWNER' : 'CANCELLED_BY_CUSTOMER',
+          previousStatus,
           refundable: this.deposit.isRefundable(reservation.startsAt, byOwner),
           depositCents: reservation.depositCents,
           ...reservationDetails(reservation, this.policy.timeZone),

@@ -56,6 +56,10 @@ export class Reservation {
   @Column({ name: 'customer_name', type: 'varchar', length: 100, nullable: true })
   customerName: string | null;
 
+  /** Id del dueño del restaurante al reservar (copia). Va en los eventos para avisarle al dueño. Null en reservas anteriores a este campo. */
+  @Column({ name: 'owner_id', type: 'varchar', nullable: true })
+  ownerId: string | null;
+
   /** Nombre del restaurante al reservar (copia). Va en los eventos para que las notificaciones lo muestren sin consultar a otro servicio. Null en reservas anteriores a este campo. */
   @Column({ name: 'restaurant_name', type: 'varchar', length: 100, nullable: true })
   restaurantName: string | null;

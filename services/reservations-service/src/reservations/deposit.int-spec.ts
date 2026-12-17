@@ -280,6 +280,8 @@ describe('reservations-service: seña y saga (integración con PostgreSQL y Rabb
         partySize: 3,
         startsAt: expect.any(String),
         timeZone: expect.any(String),
+        // El dueño guardado al reservar (sale de restaurants-service), para que notifications le avise
+        ownerId: 'owner-1',
       });
     });
 
