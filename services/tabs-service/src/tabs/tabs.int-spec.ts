@@ -144,4 +144,57 @@ describe('tabs-service: la cuenta (PostgreSQL real)', () => {
       expect(items).toBe(added.status === 'fulfilled' ? 2 : 1);
     }
   });
+
+  describe('tab-payment.succeeded (payments-service cobró la cuenta)', () => {
+    /** Una cuenta cerrada esperando el pago en la mesa 1 (libera lo que hubiera de pruebas anteriores). */
+    const closedTab = async () => {
+      await ds.query(`UPDATE tabs SET status = 'CANCELLED' WHERE table_number = 1 AND status IN ('OPEN', 'CLOSED')`);
+      const tab = await openTable(1);
+      await service.addItem(owner, tab.id, { menuItemId: DISH, quantity: 1 });
+      return service.close(owner, tab.id);
+    };
+    const markPaid = (tabId: string) =>
+      ds.transaction((manager) => service.markPaid(manager, { tabPaymentId: 'tp-1', tabId, amountCents: 2_000_000, currency: 'ARS' }));
+    const statusOf = async (id: string) => (await ds.getRepository(Tab).findOneByOrFail({ id })).status;
+
+    it('la cuenta queda paga, libera la mesa y sale tab.paid para el aviso al dueño; repetido, no hace nada', async () => {
+      const tab = await closedTab();
+      const [closedEvent] = await outboxOf('tab.closed', tab.id);
+      // payments-service busca el cobro por el código del QR: tiene que viajar en el evento
+      expect(closedEvent.payload).toMatchObject({ data: { payToken: tab.payToken } });
+
+      await markPaid(tab.id);
+      await markPaid(tab.id);
+
+      expect(await statusOf(tab.id)).toBe(TabStatus.PAID);
+      const paid = await outboxOf('tab.paid', tab.id);
+      expect(paid).toHaveLength(1);
+      expect(paid[0].payload).toMatchObject({ data: { ownerId: 'owner-1', tableNumber: 1, restaurantName: 'La Parrilla', amountPaidCents: 2_000_000 } });
+      await expect(openTable(1)).resolves.toMatchObject({ status: TabStatus.OPEN });
+    });
+
+    it('si el dueño la anuló justo antes, sigue anulada y no sale tab.paid (payments-service devuelve el pago)', async () => {
+      const tab = await closedTab();
+      await service.cancel(owner, tab.id);
+
+      await markPaid(tab.id);
+
+      expect(await statusOf(tab.id)).toBe(TabStatus.CANCELLED);
+      expect(await outboxOf('tab.paid', tab.id)).toHaveLength(0);
+    });
+
+    it('pago y anulación a la vez: gana uno solo (lock de la fila), nunca los dos', async () => {
+      for (let round = 0; round < 5; round++) {
+        const tab = await closedTab();
+
+        const [, cancel] = await Promise.allSettled([markPaid(tab.id), service.cancel(owner, tab.id)]);
+
+        const status = await statusOf(tab.id);
+        const paidEvents = (await outboxOf('tab.paid', tab.id)).length;
+        const cancelEvents = (await outboxOf('tab.cancelled', tab.id)).length;
+        if (cancel.status === 'fulfilled') expect([status, paidEvents, cancelEvents]).toEqual([TabStatus.CANCELLED, 0, 1]);
+        else expect([status, paidEvents, cancelEvents]).toEqual([TabStatus.PAID, 1, 0]);
+      }
+    });
+  });
 });
