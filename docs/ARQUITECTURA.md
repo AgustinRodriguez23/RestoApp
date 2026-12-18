@@ -32,7 +32,7 @@ Documentación técnica completa, fase por fase: qué se hizo, por qué, cómo s
 | `reservations-service` | Reservas, disponibilidad, estados, seña y vencimiento | PostgreSQL | 3003 | ✅ Fase 3 y 6 |
 | `payments-service` | Seña y cobro, idempotencia, webhooks, reembolsos | PostgreSQL | 3004 | ✅ Fase 6 |
 | `notifications-service` | Consume eventos de reservas y de las solicitudes para ser dueño, y arma la bandeja de avisos | MongoDB | 3005 | ✅ Notificaciones |
-| `tabs-service` | La cuenta de cada mesa: platos consumidos, seña descontada y código para pagar con QR | PostgreSQL | 3006 | 🚧 Cuenta con QR (el cobro, en camino) |
+| `tabs-service` | La cuenta de cada mesa: platos consumidos, seña descontada y código para pagar con QR | PostgreSQL | 3006 | 🚧 Cuenta y cobro con QR (faltan las pantallas) |
 | `web-bff` | Entrada única del frontend, agrega datos | — | 3000 | ✅ Fase 4 |
 | `web` (`apps/web`) | Frontend React: buscar, reservar, pagar la seña | — | 5173 | ✅ Fase 7 |
 | `redis` | Caché de lecturas de `restaurants-service` | — | 6379 | ✅ Fase 8 |
@@ -789,6 +789,27 @@ OPEN ──cerrar──▶ CLOSED ──pago aprobado──▶ PAID        (si l
 - **El QR lleva un código de 24 bytes al azar**, imposible de adivinar: es la llave de la página pública, que no muestra datos del dueño ni del cliente. Una cuenta anulada ya no se encuentra con ese código.
 - **El cierre publica un evento** en la misma transacción (outbox): `tab.closed` con lo que falta pagar, o `tab.paid` si la seña cubría todo. El cobro (payments-service) y el aviso al dueño los escuchan.
 
+### El cobro con el QR (payments-service)
+
+```
+tabs ──tab.closed {payToken, amountDueCents}──▶ payments: crea el cobro PENDING
+quien escanea ──POST /tab-payments/:payToken/pay──▶ payments ──pasarela──▶ SUCCEEDED
+payments ──tab-payment.succeeded──▶ tabs: la cuenta queda PAID ──tab.paid──▶ notifications: «La mesa 4 pagó»
+tabs ──tab.cancelled──▶ payments: anula el cobro, o lo devuelve si alguien pagó justo antes
+```
+
+| Ruta (payments-service, sin JWT) | Qué hace |
+|---|---|
+| `GET /tab-payments/:payToken` | Estado del cobro: falta pagar, el último intento se rechazó (con el motivo), en curso, pago o devuelto |
+| `POST /tab-payments/:payToken/pay` | Paga con el token de la pasarela. `Idempotency-Key` obligatorio, como la seña |
+
+- **Una tabla aparte (`tab_payments`), no una columna más en `payments`.** Una seña es de una reserva y de un cliente con cuenta, y si se rechaza la reserva se cancela. El cobro de la mesa lo paga cualquiera, sin cuenta, y un rechazo no es final. Juntarlos obligaba a volver opcionales columnas que hoy son obligatorias y a llenar el código de «si es de una reserva… si es de una mesa…». Lo que sí se comparte es la pasarela, la idempotencia y el endpoint de webhooks (que busca el cargo en las dos tablas).
+- **Un rechazo vuelve a `PENDING`**, con el motivo en `failureReason`: la persona prueba con otra tarjeta. Cada intento usa su propia clave con la pasarela (`tab-pay-<id>-<intento>`), porque con la misma clave la pasarela repetiría el rechazo anterior.
+- **Sin usuario, la idempotencia se separa por el código del QR** (`tab:<código>`) en vez de por el `sub` del token. Si dos personas de la mesa pagan a la vez, el lock de la fila hace que cobre una sola y la otra reciba 409.
+- **Anular la cuenta mientras se cobra.** Un cobro en curso (`PROCESSING`) no se puede cortar: se anota `cancelRequestedAt` y, cuando llega el resultado, se devuelve (si se aprobó) o se anula (si se rechazó). Si alguien ya pagó cuando llega la anulación, se devuelve. Del lado de tabs, un pago de una cuenta ya anulada no la revive. Así, pase lo que pase con el orden de los eventos, una cuenta anulada nunca se queda con la plata.
+- **Si la anulación llega antes que `tab.closed`** (los reintentos pueden reordenar), falla con un error común y se reintenta con demora hasta que exista el cobro, igual que con las reservas.
+- **El límite de pedidos** para frenar a quien pruebe códigos al azar va en el BFF, junto con las rutas públicas (próximo PR). El código tiene 24 bytes al azar: adivinarlo no es realista, pero no hay que regalar intentos.
+
 ## Notificaciones (`notifications-service`)
 
 Cuando una reserva cambia de estado por algo que el cliente **no hizo él mismo**, le llega un aviso a su bandeja (la campanita del encabezado y la pantalla `/notificaciones`):
@@ -802,23 +823,25 @@ Cuando una reserva cambia de estado por algo que el cliente **no hizo él mismo*
 | `reservation.cancelled` por el propio cliente | *(nada: lo hizo él)* |
 | `payment.refunded` (de payments) | «Te devolvimos la seña», con el monto y el motivo: canceló con tiempo, canceló el restaurante, o pagó cuando la reserva ya no estaba activa |
 
-Al **dueño del restaurante** le llegan dos avisos, que lo llevan al panel:
+Al **dueño del restaurante** le llegan estos avisos (los de reservas y cuentas lo llevan al panel):
 
 | Evento | Aviso al dueño |
 |---|---|
 | `reservation.confirmed` | «Nueva reserva»: quién, cuántos, dónde y cuándo |
 | `reservation.cancelled` por el cliente, si estaba **confirmada** | «Cancelaron una reserva … La mesa quedó libre.» Si nunca se pagó, la mesa no estaba realmente tomada y no se avisa |
+| `tab.paid` (de tabs) | «La mesa 4 pagó»: cuánto y en qué local. Si la seña cubría todo no se avisa: el dueño lo vio al cerrar la cuenta |
 | `owner-request.approved` (de auth) | «Ya sos dueño de restaurante», con link a «Quiero ser dueño», que renueva el token |
 | `owner-request.rejected` (de auth) | «Tu solicitud no fue aprobada», con el motivo |
 
 ```
 reservations ──(outbox)──┐
-payments ────(outbox)────┼──▶ RabbitMQ ──reservas.events──▶ notifications ──▶ MongoDB (bandeja)
-auth ────────(outbox)────┘                                        ▲
+payments ────(outbox)────┤
+auth ────────(outbox)────┼──▶ RabbitMQ ──reservas.events──▶ notifications ──▶ MongoDB (bandeja)
+tabs ────────(outbox)────┘                                        ▲
  React ──GET /notifications, PATCH /:id/read, POST /read-all──▶ BFF ──▶ ┘   (todo filtrado por el `sub` del JWT)
 ```
 
-Cada origen tiene su cola (`notifications-service.reservations` y `notifications-service.owner-requests`) con el mismo handler: así cada una tiene sus reintentos y su DLQ, y un evento roto de un lado no se mezcla con los del otro. `payment.refunded` entra por la cola de reservas porque también habla de una reserva. En los avisos de la solicitud, `reservationId` y `restaurantId` son `null`; pasaron a opcionales sin migrar nada, porque Mongo no tiene esquema fijo.
+Cada origen tiene su cola (`notifications-service.reservations`, `notifications-service.owner-requests` y `notifications-service.tabs`) con el mismo handler: así cada una tiene sus reintentos y su DLQ, y un evento roto de un lado no se mezcla con los del otro. `payment.refunded` entra por la cola de reservas porque también habla de una reserva. En los avisos de la solicitud, `reservationId` y `restaurantId` son `null`; pasaron a opcionales sin migrar nada, porque Mongo no tiene esquema fijo.
 
 ### Decisiones que vale la pena mirar
 
