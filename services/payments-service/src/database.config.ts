@@ -6,6 +6,7 @@ import { migrations } from './migrations';
 import { GatewayEvent } from './payments/entities/gateway-event.entity';
 import { IdempotencyKey } from './payments/entities/idempotency-key.entity';
 import { Payment } from './payments/entities/payment.entity';
+import { TabPayment } from './tab-payments/entities/tab-payment.entity';
 
 /**
  * Opciones de conexión a PostgreSQL. Las usan la app y la CLI de migraciones (data-source.ts).
@@ -27,7 +28,7 @@ export function typeOrmOptions(config: ConfigService): TypeOrmModuleOptions {
     // Las migraciones escriben "payments", no "<schema>"."payments": con el search_path en el schema del servicio,
     // sus tablas caen ahí. public va después para seguir viendo las extensiones.
     extra: schema ? { options: `-c search_path=${schema},public` } : undefined,
-    entities: [Payment, IdempotencyKey, GatewayEvent, OutboxMessage, ProcessedMessage],
+    entities: [Payment, TabPayment, IdempotencyKey, GatewayEvent, OutboxMessage, ProcessedMessage],
     // El esquema lo definen las migraciones (src/migrations), que se aplican al arrancar; synchronize no se usa
     // nunca (ver el de reservations-service).
     migrations,

@@ -22,6 +22,7 @@ import { Role } from '../security/role.enum';
 import { GatewayEvent } from './entities/gateway-event.entity';
 import { Payment } from './entities/payment.entity';
 import { PaymentStatus } from './entities/payment-status.enum';
+import { TAB_CONSUMER } from '../tab-payments/tab-events.consumer';
 import { ReservationEventsConsumer } from './reservation-events.consumer';
 
 const RABBIT_URL = process.env.RABBITMQ_TEST_URL ?? 'amqp://guest:guest@localhost:5672';
@@ -148,7 +149,9 @@ describe('payments-service (integración con PostgreSQL, RabbitMQ y pasarela sim
     if (probe) {
       const cleaner = await probe.createChannel();
       cleaner.on('error', () => undefined);
-      for (const q of [consumer.queueName, retryQueueOf(consumer.queueName), deadLetterQueueOf(consumer.queueName)]) {
+      // También la cola de las cuentas: la app levanta los dos consumidores
+      const names = [consumer.queueName, `${PREFIX}${TAB_CONSUMER}`];
+      for (const q of names.flatMap((name) => [name, retryQueueOf(name), deadLetterQueueOf(name)])) {
         await cleaner.deleteQueue(q).catch(() => undefined);
       }
       await probe.close();

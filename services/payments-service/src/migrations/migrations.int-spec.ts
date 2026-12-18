@@ -11,9 +11,17 @@
 import { ConfigService } from '@nestjs/config';
 import { DataSource, DataSourceOptions } from 'typeorm';
 import { typeOrmOptions } from '../database.config';
+import { OutboxMessage } from '../messaging/entities/outbox-message.entity';
+import { ProcessedMessage } from '../messaging/entities/processed-message.entity';
+import { GatewayEvent } from '../payments/entities/gateway-event.entity';
+import { IdempotencyKey } from '../payments/entities/idempotency-key.entity';
+import { Payment } from '../payments/entities/payment.entity';
+import { migrations } from './index';
 
 const PREFIX = `it_mig_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-const INITIAL = 'InitialSchema1761700000000';
+const ALL = migrations.map((migration) => migration.name);
+/** Las tablas que había antes de las migraciones (las que creaba synchronize). */
+const LEGACY_ENTITIES = [Payment, IdempotencyKey, GatewayEvent, OutboxMessage, ProcessedMessage];
 
 describe('migraciones de payments-service (PostgreSQL real)', () => {
   let admin: DataSource;
@@ -72,7 +80,7 @@ describe('migraciones de payments-service (PostgreSQL real)', () => {
 
     const applied = await ds.runMigrations();
 
-    expect(applied.map((migration) => migration.name)).toEqual([INITIAL]);
+    expect(applied.map((migration) => migration.name)).toEqual(ALL);
     expect(await pendingChanges(ds)).toEqual([]);
     // Y volver a correrlas no hace nada
     expect(await ds.runMigrations()).toEqual([]);
@@ -83,7 +91,7 @@ describe('migraciones de payments-service (PostgreSQL real)', () => {
     const ds = await connect(schema);
     await ds.runMigrations();
 
-    await ds.undoLastMigration();
+    for (let i = 0; i < ALL.length; i++) await ds.undoLastMigration();
 
     expect(await leftovers(ds, schema)).toEqual([]);
     await ds.runMigrations();
@@ -94,7 +102,7 @@ describe('migraciones de payments-service (PostgreSQL real)', () => {
     const schema = `${PREFIX}_legacy`;
     // Lo que hacía la app antes: el driver instalaba la extensión y synchronize creaba las tablas
     await admin.query('CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA public');
-    const legacy = await connect(schema, { migrations: [], synchronize: true });
+    const legacy = await connect(schema, { migrations: [], synchronize: true, entities: LEGACY_ENTITIES });
     await legacy.query(
       `INSERT INTO payments (reservation_id, customer_id, restaurant_id, amount_cents, currency, expires_at)
        VALUES (uuid_generate_v4(), 'c1', '64b7f0c2a1b2c3d4e5f60718', 1000, 'ARS', now())`,
@@ -104,7 +112,8 @@ describe('migraciones de payments-service (PostgreSQL real)', () => {
     const ds = await connect(schema);
     const applied = await ds.runMigrations();
 
-    expect(applied.map((migration) => migration.name)).toEqual([INITIAL]);
+    // La inicial se registra sin tocar nada y las siguientes se aplican normalmente
+    expect(applied.map((migration) => migration.name)).toEqual(ALL);
     expect(await pendingChanges(ds)).toEqual([]);
     expect(await ds.query('SELECT customer_id FROM payments')).toEqual([{ customer_id: 'c1' }]);
   });
