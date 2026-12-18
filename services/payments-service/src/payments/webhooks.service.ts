@@ -4,6 +4,8 @@ import { GatewayWebhookEvent, PAYMENT_GATEWAY, PaymentGateway } from '../gateway
 import { GatewayEvent } from './entities/gateway-event.entity';
 import { Payment } from './entities/payment.entity';
 import { PaymentStatus } from './entities/payment-status.enum';
+import { TabPaymentStatus } from '../tab-payments/entities/tab-payment-status.enum';
+import { TabPaymentsService } from '../tab-payments/tab-payments.service';
 import { PaymentsService } from './payments.service';
 
 export type WebhookOutcome = 'applied' | 'duplicate' | 'already_settled';
@@ -15,6 +17,7 @@ export class WebhooksService {
   constructor(
     private readonly dataSource: DataSource,
     private readonly payments: PaymentsService,
+    private readonly tabPayments: TabPaymentsService,
     @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
   ) {}
 
@@ -44,23 +47,31 @@ export class WebhooksService {
         return 'duplicate';
       }
 
+      const result = event.type === 'charge.succeeded' ? ({ ok: true } as const) : ({ ok: false, reason: event.failureReason ?? 'declined' } as const);
+
+      // El cargo es de una seña o del cobro de una cuenta: la pasarela es la misma y el id del cargo, único
       const payment = await manager
         .getRepository(Payment)
         .findOne({ where: { providerChargeId: event.chargeId }, lock: { mode: 'pessimistic_write' } });
-      if (!payment) throw new NotFoundException(`No hay un pago para el cobro ${event.chargeId}`);
-
-      if (payment.status !== PaymentStatus.PROCESSING) {
-        // Ya se resolvió por otro camino (o el webhook es viejo): el resultado ya está registrado
-        this.logger.warn(`Webhook ${event.eventId} para el pago ${payment.id}, que ya está ${payment.status}: se ignora`);
-        return 'already_settled';
+      if (payment) {
+        if (payment.status !== PaymentStatus.PROCESSING) return this.alreadySettled(event, `el pago ${payment.id}`, payment.status);
+        await this.payments.settle(manager, payment, result);
+        return 'applied';
       }
 
-      await this.payments.settle(
-        manager,
-        payment,
-        event.type === 'charge.succeeded' ? { ok: true } : { ok: false, reason: event.failureReason ?? 'declined' },
-      );
+      const tabPayment = await this.tabPayments.lockByCharge(manager, event.chargeId);
+      if (!tabPayment) throw new NotFoundException(`No hay un pago para el cobro ${event.chargeId}`);
+      if (tabPayment.status !== TabPaymentStatus.PROCESSING) {
+        return this.alreadySettled(event, `el cobro de la cuenta ${tabPayment.tabId}`, tabPayment.status);
+      }
+      await this.tabPayments.settle(manager, tabPayment, result);
       return 'applied';
     });
+  }
+
+  /** Ya se resolvió por otro camino (o el webhook es viejo): el resultado ya está registrado. */
+  private alreadySettled(event: GatewayWebhookEvent, what: string, status: string): WebhookOutcome {
+    this.logger.warn(`Webhook ${event.eventId} para ${what}, que ya está ${status}: se ignora`);
+    return 'already_settled';
   }
 }

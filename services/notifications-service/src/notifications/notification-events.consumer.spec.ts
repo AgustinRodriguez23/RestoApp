@@ -112,6 +112,13 @@ describe('NotificationEventsConsumer', () => {
       expect(def.bindings.sort()).toEqual(['owner-request.approved', 'owner-request.rejected']);
     });
 
+    it('los de las cuentas de las mesas, también', async () => {
+      await build({ RABBITMQ_QUEUE_PREFIX: 'e2e.' }).onModuleInit();
+      const def = consumers.register.mock.calls[2][0];
+      expect(def.name).toBe('e2e.notifications-service.tabs');
+      expect(def.bindings).toEqual(['tab.paid']);
+    });
+
     it('la demora de reintento sale de RABBITMQ_RETRY_DELAY_MS', async () => {
       await build({ RABBITMQ_RETRY_DELAY_MS: '250' }).onModuleInit();
       expect(consumers.register.mock.calls[0][0].retryDelayMs).toBe(250);

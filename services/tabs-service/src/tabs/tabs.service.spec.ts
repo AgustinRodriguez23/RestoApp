@@ -201,7 +201,12 @@ describe('TabsService', () => {
       const [, , changes] = manager.update.mock.calls[0];
       expect(changes).toMatchObject({ status: TabStatus.CLOSED, totalCents: 2_900_000, amountDueCents: 2_100_000, paidAt: null });
       expect(changes.payToken).toMatch(/^[A-Za-z0-9_-]{32}$/);
-      expect(outbox.enqueue).toHaveBeenCalledWith(manager, 'tab.closed', expect.objectContaining({ tabId: TAB_ID, ownerId: 'owner-1', totalCents: 2_900_000, depositCents: 800_000, amountDueCents: 2_100_000 }));
+      // El mismo código va en el evento: payments-service busca el cobro por él
+      expect(outbox.enqueue).toHaveBeenCalledWith(
+        manager,
+        'tab.closed',
+        expect.objectContaining({ tabId: TAB_ID, ownerId: 'owner-1', totalCents: 2_900_000, depositCents: 800_000, amountDueCents: 2_100_000, payToken: changes.payToken }),
+      );
     });
 
     it('si la seña cubre todo, queda paga en el acto (tab.paid) y no se cobra nada', async () => {
@@ -219,6 +224,34 @@ describe('TabsService', () => {
       manager.findOne.mockResolvedValue(tab({ status: TabStatus.CLOSED }));
       await expect(service.close(owner, TAB_ID)).rejects.toBeInstanceOf(ConflictException);
       expect(outbox.enqueue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('pagada (tab-payment.succeeded)', () => {
+    const paid = { tabPaymentId: 'tp-1', tabId: TAB_ID, amountCents: 2_100_000, currency: 'ARS' };
+    const markPaid = () => service.markPaid(manager as never, paid);
+
+    it('una cuenta CLOSED queda PAID y publica tab.paid con lo cobrado', async () => {
+      manager.findOne.mockResolvedValue(tab({ status: TabStatus.CLOSED, totalCents: 2_900_000, depositCents: 800_000, amountDueCents: 2_100_000 }));
+
+      await markPaid();
+
+      expect(manager.update).toHaveBeenCalledWith(Tab, { id: TAB_ID }, { status: TabStatus.PAID, paidAt: expect.any(Date) });
+      expect(outbox.enqueue).toHaveBeenCalledWith(manager, 'tab.paid', expect.objectContaining({ tableNumber: 4, totalCents: 2_900_000, depositCents: 800_000, amountPaidCents: 2_100_000 }));
+    });
+
+    it.each([TabStatus.PAID, TabStatus.CANCELLED])('una cuenta %s no cambia ni publica nada', async (status) => {
+      manager.findOne.mockResolvedValue(tab({ status }));
+      await markPaid();
+      expect(manager.update).not.toHaveBeenCalled();
+      expect(outbox.enqueue).not.toHaveBeenCalled();
+    });
+
+    it('una cuenta que no existe, o abierta, va a la DLQ: reintentar no lo arregla', async () => {
+      manager.findOne.mockResolvedValue(null);
+      await expect(markPaid()).rejects.toThrow('no existe');
+      manager.findOne.mockResolvedValue(tab({ status: TabStatus.OPEN }));
+      await expect(markPaid()).rejects.toThrow('no puede tener un pago');
     });
   });
 

@@ -2,14 +2,15 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EventConsumers } from '../messaging/event-consumers.service';
 import { EventEnvelope } from '../messaging/event-envelope';
-import { buildNotifications, NOTIFIABLE_EVENTS, OWNER_REQUEST_EVENTS } from './notification-templates';
+import { buildNotifications, NOTIFIABLE_EVENTS, OWNER_REQUEST_EVENTS, TAB_EVENTS } from './notification-templates';
 import { NotificationsService } from './notifications.service';
 
 export const NOTIFICATIONS_CONSUMER = 'notifications-service.reservations';
 export const OWNER_REQUESTS_CONSUMER = 'notifications-service.owner-requests';
+export const TABS_CONSUMER = 'notifications-service.tabs';
 
 /**
- * Escucha los eventos de las reservas y de las solicitudes para ser dueño, y deja una notificación en la bandeja de
+ * Escucha los eventos de las reservas, de las solicitudes para ser dueño y de las cuentas de las mesas, y deja una notificación en la bandeja de
  * la persona. Es solo un consumidor: no publica nada ni toca a otros servicios, así que si este servicio está caído
  * el resto sigue funcionando y los eventos esperan en la cola hasta que vuelva.
  *
@@ -21,6 +22,7 @@ export class NotificationEventsConsumer implements OnModuleInit {
   /** Nombres de las colas. RABBITMQ_QUEUE_PREFIX permite aislar entornos que comparten broker (ej: tests). */
   readonly queueName: string;
   readonly ownerRequestsQueueName: string;
+  readonly tabsQueueName: string;
 
   constructor(
     private readonly consumers: EventConsumers,
@@ -30,6 +32,7 @@ export class NotificationEventsConsumer implements OnModuleInit {
     const prefix = config.get<string>('RABBITMQ_QUEUE_PREFIX') ?? '';
     this.queueName = `${prefix}${NOTIFICATIONS_CONSUMER}`;
     this.ownerRequestsQueueName = `${prefix}${OWNER_REQUESTS_CONSUMER}`;
+    this.tabsQueueName = `${prefix}${TABS_CONSUMER}`;
   }
 
   async onModuleInit(): Promise<void> {
@@ -40,6 +43,7 @@ export class NotificationEventsConsumer implements OnModuleInit {
     };
     await this.consumers.register({ ...common, name: this.queueName, bindings: [...NOTIFIABLE_EVENTS] });
     await this.consumers.register({ ...common, name: this.ownerRequestsQueueName, bindings: [...OWNER_REQUEST_EVENTS] });
+    await this.consumers.register({ ...common, name: this.tabsQueueName, bindings: [...TAB_EVENTS] });
   }
 
   /**

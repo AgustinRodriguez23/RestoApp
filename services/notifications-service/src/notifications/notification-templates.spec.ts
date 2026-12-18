@@ -300,3 +300,34 @@ describe('buildNotification', () => {
     });
   });
 });
+
+describe('cuenta de la mesa (tab.paid)', () => {
+  const paid = { tabId: 'tab-1', ownerId: 'owner-1', restaurantId: 'rest-1', restaurantName: 'La Parrilla', tableNumber: 4, currency: 'ARS', totalCents: 1500000, depositCents: 400000, amountPaidCents: 1100000 };
+
+  it('avisa al dueño qué mesa pagó y cuánto, con el id del evento como clave', () => {
+    expect(buildNotifications(envelope('tab.paid', paid))).toEqual([
+      {
+        key: 'evt-1',
+        draft: {
+          userId: 'owner-1',
+          restaurantId: 'rest-1',
+          type: 'OWNER_TAB_PAID',
+          title: 'La mesa 4 pagó',
+          body: `La mesa 4 de La Parrilla pagó ${formatMoney(1100000, 'ARS')} con el QR. La mesa quedó libre.`,
+        },
+      },
+    ]);
+  });
+
+  it('si la seña cubría todo (no se cobró nada) no avisa: el dueño lo vio al cerrar la cuenta', () => {
+    expect(buildNotifications(envelope('tab.paid', { ...paid, amountPaidCents: 0 }))).toEqual([]);
+  });
+
+  it('sin dueño no se sabe a quién avisar: va a la DLQ', () => {
+    expect(() => buildNotifications(envelope('tab.paid', { ...paid, ownerId: undefined }))).toThrow(PoisonMessageError);
+  });
+
+  it('otro evento de cuentas no se sabe avisar: va a la DLQ', () => {
+    expect(() => buildNotifications(envelope('tab.closed', paid))).toThrow(PoisonMessageError);
+  });
+});

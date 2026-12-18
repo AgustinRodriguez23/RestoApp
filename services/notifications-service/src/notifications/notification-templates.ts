@@ -21,6 +21,9 @@ export const NOTIFIABLE_EVENTS = ['reservation.confirmed', 'reservation.cancelle
 /** Eventos de las solicitudes para ser dueño (los publica auth-service). Van a otra cola: ver NotificationEventsConsumer. */
 export const OWNER_REQUEST_EVENTS = ['owner-request.approved', 'owner-request.rejected'] as const;
 
+/** Eventos de las cuentas de las mesas (los publica tabs-service). También van a su propia cola. */
+export const TAB_EVENTS = ['tab.paid'] as const;
+
 const DEFAULT_TIME_ZONE = 'America/Argentina/Buenos_Aires';
 
 interface ReservationEventData {
@@ -193,6 +196,10 @@ export function buildNotification(envelope: EventEnvelope): NotificationDraft | 
  * Lanza PoisonMessageError igual que buildNotification.
  */
 export function buildNotifications(envelope: EventEnvelope): KeyedDraft[] {
+  if (envelope.type.startsWith('tab.')) {
+    const forOwner = buildTabNotification(envelope);
+    return forOwner ? [{ key: envelope.id, draft: forOwner }] : [];
+  }
   const drafts: KeyedDraft[] = [];
   const forCustomer = buildNotification(envelope);
   if (forCustomer) drafts.push({ key: envelope.id, draft: forCustomer });
@@ -238,6 +245,39 @@ export function buildOwnerNotification(envelope: EventEnvelope): NotificationDra
     };
   }
   return null;
+}
+
+interface TabEventData {
+  ownerId?: unknown;
+  restaurantId?: unknown;
+  restaurantName?: unknown;
+  tableNumber?: unknown;
+  amountPaidCents?: unknown;
+  currency?: unknown;
+}
+
+/**
+ * El aviso al dueño de que una mesa pagó con el QR. Es el único que tiene la cuenta: quien paga no tiene usuario.
+ * Si la seña cubría todo (`amountPaidCents` 0), el dueño lo vio en el momento al cerrar la cuenta: no se avisa.
+ * Sin dueño no se sabe a quién avisar: va a la DLQ.
+ */
+export function buildTabNotification(envelope: EventEnvelope): NotificationDraft | null {
+  if (envelope.type !== 'tab.paid') throw new PoisonMessageError(`tipo de evento no soportado: ${envelope.type}`);
+  const data = (envelope.data ?? {}) as TabEventData;
+  const ownerId = text(data.ownerId);
+  if (!ownerId) throw new PoisonMessageError('el evento tab.paid no trae ownerId: no se sabe a quién avisar');
+  const amount = formatMoney(data.amountPaidCents, data.currency);
+  if (!amount) return null;
+
+  const table = typeof data.tableNumber === 'number' ? `La mesa ${data.tableNumber}` : 'Una mesa';
+  const restaurant = text(data.restaurantName);
+  return {
+    userId: ownerId,
+    restaurantId: text(data.restaurantId),
+    type: 'OWNER_TAB_PAID',
+    title: `${table} pagó`,
+    body: `${table}${restaurant ? ` de ${restaurant}` : ''} pagó ${amount} con el QR. La mesa quedó libre.`,
+  };
 }
 
 interface OwnerRequestEventData {

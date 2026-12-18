@@ -5,6 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { DataSource, EntityManager, In, QueryFailedError, Repository } from 'typeorm';
 import { ReservationsClient } from '../clients/reservations.client';
 import { RestaurantsClient } from '../clients/restaurants.client';
+import { PoisonMessageError } from '../messaging/event-envelope';
 import { OutboxService } from '../messaging/outbox.service';
 import { JwtPayload } from '../security/jwt-payload';
 import { Role } from '../security/role.enum';
@@ -12,7 +13,7 @@ import { AddTabItemDto, ListTabsQueryDto, OpenTabDto } from './dto/tabs.dto';
 import { TabItem } from './entities/tab-item.entity';
 import { ACTIVE_STATUSES, TabStatus } from './entities/tab-status.enum';
 import { Tab } from './entities/tab.entity';
-import { TabCancelledData, TabClosedData, TabEvents, TabPaidData } from './tab-events';
+import { TabCancelledData, TabClosedData, TabEvents, TabPaidData, TabPaymentSucceededData } from './tab-events';
 
 /** Una cuenta con sus platos y los totales, tal como la ve el dueño. */
 export interface TabView {
@@ -205,6 +206,7 @@ export class TabsService {
       const amountDueCents = Math.max(0, totalCents - tab.depositCents);
       const now = new Date();
       const coveredByDeposit = amountDueCents === 0;
+      const payToken = randomBytes(24).toString('base64url');
       await manager.update(
         Tab,
         { id },
@@ -212,7 +214,7 @@ export class TabsService {
           status: coveredByDeposit ? TabStatus.PAID : TabStatus.CLOSED,
           totalCents,
           amountDueCents,
-          payToken: randomBytes(24).toString('base64url'),
+          payToken,
           closedAt: now,
           paidAt: coveredByDeposit ? now : null,
         },
@@ -231,11 +233,43 @@ export class TabsService {
           totalCents,
           depositCents: tab.depositCents,
           amountDueCents,
+          payToken,
         } satisfies TabClosedData);
       }
     });
     this.logger.log(`Cuenta ${id} cerrada`);
     return this.get(user, id);
+  }
+
+  /**
+   * payments-service cobró la cuenta: queda paga y sale tab.paid (el aviso al dueño). Corre en la transacción del
+   * consumidor, con la fila bloqueada: si el dueño la está anulando en ese momento, uno espera al otro.
+   * - Ya PAID: el evento está repetido, no hace nada.
+   * - CANCELLED: el dueño la anuló justo antes. payments-service también recibe la anulación y devuelve el pago,
+   *   así que acá no se toca: la cuenta sigue anulada.
+   */
+  async markPaid(manager: EntityManager, data: TabPaymentSucceededData): Promise<void> {
+    const tab = await manager.findOne(Tab, { where: { id: data.tabId }, lock: { mode: 'pessimistic_write' } });
+    if (!tab) throw new PoisonMessageError(`la cuenta ${data.tabId} no existe`);
+    if (tab.status === TabStatus.PAID) return;
+    if (tab.status === TabStatus.CANCELLED) {
+      this.logger.warn(`Se cobró la cuenta ${tab.id}, que ya estaba anulada: payments-service devuelve el pago`);
+      return;
+    }
+    // Un cobro solo existe desde que la cuenta se cierra: una cuenta abierta con un pago es un error de datos
+    if (tab.status !== TabStatus.CLOSED) throw new PoisonMessageError(`la cuenta ${tab.id} está ${tab.status}: no puede tener un pago`);
+    if (data.amountCents !== tab.amountDueCents) {
+      this.logger.warn(`La cuenta ${tab.id} se cobró por ${data.amountCents} y debía ${tab.amountDueCents}`);
+    }
+
+    await manager.update(Tab, { id: tab.id }, { status: TabStatus.PAID, paidAt: new Date() });
+    await this.outbox.enqueue(manager, TabEvents.PAID, {
+      ...this.eventBase(tab),
+      totalCents: tab.totalCents ?? 0,
+      depositCents: tab.depositCents,
+      amountPaidCents: data.amountCents,
+    } satisfies TabPaidData);
+    this.logger.log(`Cuenta ${tab.id} paga (mesa ${tab.tableNumber})`);
   }
 
   /** Anula una cuenta que todavía no se pagó (el cliente se fue sin pagar, se abrió por error...). Libera la mesa. */
