@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false # que un servicio roto no oculte si los otros pasan
       matrix:
-        workspace: [auth-service, restaurants-service, reservations-service, payments-service, notifications-service, web-bff, web]
+        workspace: [auth-service, restaurants-service, reservations-service, payments-service, notifications-service, tabs-service, web-bff, web]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -87,6 +87,11 @@ jobs:
             db_user: payments
             db_password: payments_password
             db_name: payments_db
+          - service: tabs-service
+            db_port: 5436
+            db_user: tabs
+            db_password: tabs_password
+            db_name: tabs_db
     services:
       postgres:
         image: postgres:16-alpine
@@ -210,6 +215,7 @@ jobs:
           - { name: web-bff, dockerfile: services/web-bff/Dockerfile }
           - { name: web, dockerfile: apps/web/Dockerfile }
           - { name: notifications-service, dockerfile: services/notifications-service/Dockerfile }
+          - { name: tabs-service, dockerfile: services/tabs-service/Dockerfile }
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
@@ -245,7 +251,7 @@ jobs:
       - name: Validar docker-compose.yml
         run: docker compose config -q
       - name: Construir y levantar el sistema
-        run: docker compose up -d --build auth-service restaurants-service reservations-service payments-service notifications-service web-bff web
+        run: docker compose up -d --build auth-service restaurants-service reservations-service payments-service notifications-service tabs-service web-bff web
       - name: Esperar a que el BFF vea a todos los servicios
         run: |
           for i in $(seq 1 60); do
@@ -258,6 +264,16 @@ jobs:
             echo "Esperando ($i/60)... $body"; sleep 5
           done
           echo "El sistema no levantó a tiempo"; exit 1
+      - name: tabs-service arrancó (migraciones aplicadas y RabbitMQ conectado)
+        run: |
+          for i in $(seq 1 30); do
+            body=$(curl -s http://localhost:3006/health || true)
+            if echo "$body" | grep -q '"database":"up"' && echo "$body" | grep -q '"messaging":"up"'; then
+              echo "$body"; exit 0
+            fi
+            echo "Esperando ($i/30)... $body"; sleep 3
+          done
+          echo "tabs-service no levantó"; exit 1
       - name: El front responde (nginx + proxy /api al BFF)
         run: |
           curl -sf http://localhost:5173/ | grep -q '<div id="root">'

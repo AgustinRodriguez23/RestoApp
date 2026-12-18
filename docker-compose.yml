@@ -281,6 +281,63 @@ services:
     ports:
       - "${PAYMENTS_PORT:-3004}:3004"
 
+  # ---------- Cuentas de las mesas (pago con QR) ----------
+  postgres-tabs:
+    image: postgres:16-alpine
+    container_name: postgres-tabs
+    restart: unless-stopped
+    stop_grace_period: 1m
+    environment:
+      POSTGRES_USER: ${TABS_DB_USER:-tabs}
+      POSTGRES_PASSWORD: ${TABS_DB_PASSWORD:-tabs_password}
+      POSTGRES_DB: ${TABS_DB_NAME:-tabs_db}
+    ports:
+      # Puerto 5436 en tu máquina (5433 auth, 5434 reservations, 5435 payments)
+      - "${TABS_DB_PORT:-5436}:5432"
+    volumes:
+      - postgres-tabs-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${TABS_DB_USER:-tabs} -d ${TABS_DB_NAME:-tabs_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 3m
+      start_interval: 1s
+
+  tabs-service:
+    build:
+      context: .
+      dockerfile: services/tabs-service/Dockerfile
+    container_name: tabs-service
+    labels:
+      logging: "reservas" # Alloy solo lee los logs de los contenedores con esta etiqueta
+    restart: unless-stopped
+    healthcheck: *app-healthcheck
+    depends_on:
+      postgres-tabs:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      restaurants-service:
+        condition: service_healthy
+      reservations-service:
+        condition: service_healthy
+    environment:
+      PORT: 3006
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DB_HOST: postgres-tabs
+      DB_PORT: 5432
+      DB_USER: ${TABS_DB_USER:-tabs}
+      DB_PASSWORD: ${TABS_DB_PASSWORD:-tabs_password}
+      DB_NAME: ${TABS_DB_NAME:-tabs_db}
+      JWT_SECRET: ${JWT_SECRET:?Definí JWT_SECRET en el archivo .env}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-reservas}:${RABBITMQ_PASSWORD:-reservas_password}@rabbitmq:5672
+      # La carta (precios) y el dueño salen de restaurants; la seña, de reservations
+      RESTAURANTS_SERVICE_URL: http://restaurants-service:3002
+      RESERVATIONS_SERVICE_URL: http://reservations-service:3003
+    ports:
+      - "${TABS_PORT:-3006}:3006"
+
   mongo-notifications:
     image: mongo:7
     container_name: mongo-notifications
@@ -451,6 +508,7 @@ services:
 volumes:
   rabbitmq-data:
   postgres-payments-data:
+  postgres-tabs-data:
   postgres-auth-data:
   mongo-restaurants-data:
   mongo-notifications-data:

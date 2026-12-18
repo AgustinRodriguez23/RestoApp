@@ -32,6 +32,7 @@ Documentación técnica completa, fase por fase: qué se hizo, por qué, cómo s
 | `reservations-service` | Reservas, disponibilidad, estados, seña y vencimiento | PostgreSQL | 3003 | ✅ Fase 3 y 6 |
 | `payments-service` | Seña y cobro, idempotencia, webhooks, reembolsos | PostgreSQL | 3004 | ✅ Fase 6 |
 | `notifications-service` | Consume eventos de reservas y de las solicitudes para ser dueño, y arma la bandeja de avisos | MongoDB | 3005 | ✅ Notificaciones |
+| `tabs-service` | La cuenta de cada mesa: platos consumidos, seña descontada y código para pagar con QR | PostgreSQL | 3006 | 🚧 Cuenta con QR (el cobro, en camino) |
 | `web-bff` | Entrada única del frontend, agrega datos | — | 3000 | ✅ Fase 4 |
 | `web` (`apps/web`) | Frontend React: buscar, reservar, pagar la seña | — | 5173 | ✅ Fase 7 |
 | `redis` | Caché de lecturas de `restaurants-service` | — | 6379 | ✅ Fase 8 |
@@ -757,6 +758,36 @@ Para publicar una versión: `git tag v0.1.0 && git push origin v0.1.0`.
 - **Los workflows ya corrieron en GitHub**: el CI quedó en verde y `release.yml` publicó las 6 imágenes en GHCR. Antes de eso los había validado con *actionlint* y corriendo los mismos comandos en una copia limpia, pero la prueba real fue esa primera corrida.
 - Las versiones de las acciones (`actions/checkout@v4`, `docker/build-push-action@v6`...) son las que conocía; Dependabot las mantiene al día.
 - **No hay etapa de deploy**: se publican imágenes, pero no se despliegan a ningún servidor (todavía no hay un destino definido).
+
+## La cuenta de la mesa (`tabs-service`)
+
+Con el cliente sentado, el dueño **abre la cuenta** de la mesa, desde su reserva o en una mesa sin reserva, y va **cargando platos de la carta**. Al **cerrarla**, el total queda fijo, se **descuenta la seña** y se genera el **código del QR**: quien lo escanea ve el detalle y paga, sin necesidad de tener cuenta.
+
+```
+OPEN ──cerrar──▶ CLOSED ──pago aprobado──▶ PAID        (si la seña cubre todo: OPEN ──cerrar──▶ PAID)
+  │                 │
+  └──anular──▶ CANCELLED ◀──anular──┘
+```
+
+| Ruta | Quién | Qué hace |
+|---|---|---|
+| `POST /tabs` | Dueño | Abre la cuenta: `{ restaurantId, reservationId }` o `{ restaurantId, tableNumber }` |
+| `GET /tabs?restaurantId=` | Dueño | Las cuentas activas (abiertas y esperando el pago), o las de un estado |
+| `GET /tabs/:id` | Dueño | Una cuenta con sus platos y totales |
+| `POST /tabs/:id/items`, `DELETE /tabs/:id/items/:itemId` | Dueño | Agregar o quitar un plato (solo con la cuenta abierta) |
+| `POST /tabs/:id/close`, `POST /tabs/:id/cancel` | Dueño | Cerrar (fija el total y genera el QR) o anular |
+| `GET /tabs/public/:payToken` | Cualquiera | Lo que ve quien escanea el QR: platos, total, seña y lo que falta pagar |
+
+### Decisiones que vale la pena mirar
+
+- **Un servicio aparte**, con su propia base. La cuenta empieza cuando termina la reserva, y también existe sin reserva: es otro contexto, con otro ciclo de vida.
+- **El precio se copia al agregar el plato** (nombre, variante y precio). Si después el dueño cambia la carta, la cuenta no cambia, como un ticket impreso.
+- **Las reglas las garantiza PostgreSQL**, con dos índices únicos parciales: una sola cuenta activa por mesa y una sola por reserva. Cinco pedidos simultáneos para abrir la misma mesa dan exactamente una cuenta; un «¿ya hay una?» en el código dejaría pasar más de una.
+- **Agregar un plato y cerrar a la vez no deja un plato afuera del total.** Cada cambio bloquea la fila de la cuenta (`SELECT … FOR UPDATE`) dentro de su transacción: el segundo espera al primero y ve el estado nuevo.
+- **La seña sale de reservations-service**, preguntándole por la reserva con el token del dueño. reservations-service ya sabe que el dueño puede ver las reservas de su local, así que la regla no se duplica. Solo se abre si la seña está paga (reserva confirmada o «asistió»).
+- **El dueño se copia en la cuenta al abrirla**, así cada operación posterior se autoriza sin consultar a restaurants-service.
+- **El QR lleva un código de 24 bytes al azar**, imposible de adivinar: es la llave de la página pública, que no muestra datos del dueño ni del cliente. Una cuenta anulada ya no se encuentra con ese código.
+- **El cierre publica un evento** en la misma transacción (outbox): `tab.closed` con lo que falta pagar, o `tab.paid` si la seña cubría todo. El cobro (payments-service) y el aviso al dueño los escuchan.
 
 ## Notificaciones (`notifications-service`)
 
