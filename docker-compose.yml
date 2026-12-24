@@ -407,6 +407,8 @@ services:
         condition: service_healthy
       notifications-service:
         condition: service_healthy
+      tabs-service:
+        condition: service_healthy
     environment:
       PORT: 3000
       LOG_LEVEL: ${LOG_LEVEL:-info}
@@ -417,6 +419,7 @@ services:
       RESERVATIONS_SERVICE_URL: http://reservations-service:3003
       PAYMENTS_SERVICE_URL: http://payments-service:3004
       NOTIFICATIONS_SERVICE_URL: http://notifications-service:3005
+      TABS_SERVICE_URL: http://tabs-service:3006
       CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173}
       UPSTREAM_TIMEOUT_MS: ${UPSTREAM_TIMEOUT_MS:-3000}
       # Cuentas de demo (botones "Probar como…" del login). Vacías: no hay botones. Ver .env.example
