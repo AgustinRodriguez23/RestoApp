@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
-import type { AppNotification, CreateReservationInput, DemoRole, NotificationsPage, DaySummary, MenuCategory, MenuItemInput, OwnerRequest, OwnerRequestInput, OwnerRequestStatus, OwnerReservation, RestaurantInput, Page, Payment, Reservation, ReservationStatus, Restaurant, RestaurantOverview } from './types';
+import type { AppNotification, CreateReservationInput, DemoRole, NotificationsPage, DaySummary, MenuCategory, MenuItemInput, OwnerRequest, OwnerRequestInput, OwnerRequestStatus, OwnerReservation, RestaurantInput, Page, Payment, PublicTabPage, Reservation, ReservationStatus, Restaurant, RestaurantOverview, Tab, TabPayment } from './types';
 
 /**
  * Todo el estado que vive en el servidor pasa por React Query: caché, reintentos, "cargando" y
@@ -371,5 +371,90 @@ export function useReviewOwnerRequest() {
         .post<OwnerRequest>(`/owner-requests/${input.id}/${input.decision}`, input.decision === 'reject' ? { reason: input.reason } : undefined)
         .then((r) => r.data),
     onSettled: () => void queryClient.invalidateQueries({ queryKey: ['owner-requests', 'list'] }),
+  });
+}
+
+/** Cuentas de las mesas (panel del dueño) */
+
+/** Mientras haya una cuenta esperando el pago del QR, el panel se refresca solo: así la mesa se libera cuando pagan. */
+export const TABS_POLL_MS = 5_000;
+
+export function useOwnerTabs(restaurantId: string) {
+  return useQuery({
+    queryKey: ['owner', 'tabs', restaurantId] as const,
+    queryFn: ({ signal }) => api.get<Tab[]>(`/owner/restaurants/${restaurantId}/tabs`, undefined, signal),
+    enabled: restaurantId !== '',
+    refetchOnWindowFocus: true,
+    refetchInterval: (query) => (query.state.data?.some((tab) => tab.status === 'CLOSED') ? TABS_POLL_MS : false),
+  });
+}
+
+/** Toda acción sobre una cuenta devuelve la cuenta actualizada: se refresca la lista de las mesas. */
+function useTabMutation<TInput>(mutationFn: (input: TInput) => Promise<unknown>) {
+  const queryClient = useQueryClient();
+  return useMutation<unknown, ApiError, TInput>({
+    mutationFn,
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['owner', 'tabs'] }),
+  });
+}
+
+export function useOpenTab(restaurantId: string) {
+  return useTabMutation((input: { tableNumber: number } | { reservationId: string }) =>
+    api.post<Tab>(`/owner/restaurants/${restaurantId}/tabs`, input),
+  );
+}
+
+export function useAddTabItem() {
+  return useTabMutation(({ tabId, ...item }: { tabId: string; menuItemId: string; variantName?: string; quantity: number }) =>
+    api.post<Tab>(`/owner/tabs/${tabId}/items`, item),
+  );
+}
+
+export function useRemoveTabItem() {
+  return useTabMutation(({ tabId, itemId }: { tabId: string; itemId: string }) => api.delete(`/owner/tabs/${tabId}/items/${itemId}`));
+}
+
+export function useCloseTab() {
+  return useTabMutation((tabId: string) => api.post<Tab>(`/owner/tabs/${tabId}/close`));
+}
+
+export function useCancelTab() {
+  return useTabMutation((tabId: string) => api.post<Tab>(`/owner/tabs/${tabId}/cancel`));
+}
+
+/** Pagar la cuenta con el QR (página pública, sin sesión) */
+
+/**
+ * El resultado puede cambiar solo (sin que nadie toque nada) mientras el cobro todavía no existe (se crea por un evento
+ * instantes después de cerrar la cuenta) o mientras la pasarela procesa (avisa por webhook). En esos casos se consulta cada 2 s.
+ */
+export function isTabSettling(page: PublicTabPage | undefined): boolean {
+  if (!page || page.tab.status !== 'CLOSED') return false;
+  if (page.payment === null) return page.warnings.length === 0;
+  return page.payment.status === 'PROCESSING' || page.payment.status === 'SUCCEEDED';
+}
+
+export function usePublicTab(code: string) {
+  return useQuery({
+    queryKey: ['public-tab', code] as const,
+    queryFn: ({ signal }) => api.get<PublicTabPage>(`/tabs/${code}`, undefined, signal),
+    refetchInterval: (query) => (isTabSettling(query.state.data) ? 2000 : false),
+  });
+}
+
+export interface PayTabResult {
+  payment: TabPayment;
+  /** true = la pasarela todavía procesa (HTTP 202): el resultado llega después */
+  processing: boolean;
+}
+
+export function usePayTab(code: string) {
+  const queryClient = useQueryClient();
+  return useMutation<PayTabResult, ApiError, { token: string; idempotencyKey: string }>({
+    mutationFn: async ({ token, idempotencyKey }) => {
+      const response = await api.post<TabPayment>(`/tabs/${code}/pay`, { token }, { 'Idempotency-Key': idempotencyKey });
+      return { payment: response.data, processing: response.status === 202 };
+    },
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['public-tab', code] }),
   });
 }

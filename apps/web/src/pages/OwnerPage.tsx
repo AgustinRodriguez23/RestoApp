@@ -9,6 +9,7 @@ import { useAppDispatch } from '../store';
 import { toastActions } from '../store/toastSlice';
 
 const linkButton = 'inline-flex min-h-11 items-center rounded-lg bg-sifon px-4 text-sm font-semibold text-white hover:bg-sifon-dark';
+const secondaryLink = 'inline-flex min-h-11 items-center rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-ink hover:border-sifon hover:text-sifon-dark';
 
 /** Cada tarjeta del resumen es también un filtro de la lista de abajo. */
 const FILTERS: { value: ReservationStatus | ''; label: string }[] = [
@@ -121,9 +122,16 @@ export function OwnerPage() {
     <div className="grid gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-3xl font-bold">Panel del local</h1>
-        <Link to="/panel/restaurantes/nuevo" className={linkButton}>
-          Nuevo restaurante
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          {list.length > 0 && (
+            <Link to="/panel/mesas" className={linkButton}>
+              Mesas y cuentas
+            </Link>
+          )}
+          <Link to="/panel/restaurantes/nuevo" className={secondaryLink}>
+            Nuevo restaurante
+          </Link>
+        </div>
       </div>
 
       {restaurants.isPending && (

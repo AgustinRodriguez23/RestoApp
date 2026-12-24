@@ -8,6 +8,7 @@ import { OwnerRequestsModule } from './owner-requests/owner-requests.module';
 import { OverviewModule } from './overview/overview.module';
 import { ReservationsModule } from './reservations/reservations.module';
 import { RestaurantsModule } from './restaurants/restaurants.module';
+import { TabsModule } from './tabs/tabs.module';
 import { UpstreamModule } from './upstream/upstream.module';
 
 @Module({
@@ -21,6 +22,7 @@ import { UpstreamModule } from './upstream/upstream.module';
     OwnerModule,
     OwnerRequestsModule,
     NotificationsModule,
+    TabsModule,
   ],
   controllers: [HealthController],
 })

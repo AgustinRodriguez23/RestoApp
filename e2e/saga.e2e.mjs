@@ -58,13 +58,13 @@ async function http(method, url, { token, body, headers = {} } = {}) {
   return { status: res.status, body: json, headers: res.headers };
 }
 
-async function waitFor(description, fn, timeoutMs = 20_000) {
+async function waitFor(description, fn, timeoutMs = 20_000, intervalMs = 250) {
   const deadline = Date.now() + timeoutMs;
   let last;
   while (Date.now() < deadline) {
     last = await fn();
     if (last) return last;
-    await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, intervalMs));
   }
   throw new Error(`Timeout esperando: ${description}`);
 }
@@ -612,6 +612,86 @@ async function main() {
     const newId = created.body?.id ?? created.body?._id;
     check('con el token nuevo carga su restaurante (201)', created.status === 201 && !!newId, `${created.status} ${JSON.stringify(created.body)}`);
     if (newId) await http('DELETE', `${BFF}/owner/restaurants/${newId}`, { token: owner2 });
+  }
+
+  // ------------------------------------------------------------------ 15
+  // La cuenta de la mesa (tabs-service) y el pago con el QR (payments-service), de punta a punta y por eventos:
+  // tab.closed crea el cobro, tab-payment.succeeded deja la cuenta paga y tab.paid le avisa al dueño.
+  if (!process.env.E2E_RESTAURANT_ID) {
+    section('15. Cuenta de la mesa: cargar platos, cerrar y pagar con el QR sin cuenta');
+    const base = `${BFF}/owner/restaurants/${restaurantId}`;
+    const dish = (await http('POST', `${base}/menu-items`, { token: owner, body: { category: 'Principales', name: `Milanesa ${RUN}`, priceCents: 1_250_000, allergens: [], variants: [] } })).body;
+    const dishId = dish?.id ?? dish?._id;
+    const openTab = (body) => http('POST', `${base}/tabs`, { token: owner, body });
+    const addDish = (tabId, quantity) => http('POST', `${BFF}/owner/tabs/${tabId}/items`, { token: owner, body: { menuItemId: dishId, quantity } });
+    const closeTab = async (tabId) => (await http('POST', `${BFF}/owner/tabs/${tabId}/close`, { token: owner })).body;
+    // Sin token: quien escanea el QR no tiene cuenta. Se consulta cada 1 s: la ruta pública tiene límite de pedidos
+    const publicTab = (code) => http('GET', `${BFF}/tabs/${code}`);
+    const payTab = (code, tok, key = randomUUID()) => http('POST', `${BFF}/tabs/${code}/pay`, { headers: { 'idempotency-key': key }, body: { token: tok } });
+    const waitPublic = (description, code, condition, timeoutMs = 20_000) =>
+      waitFor(description, async () => {
+        const res = await publicTab(code);
+        return res.status === 200 && condition(res.body) ? res.body : null;
+      }, timeoutMs, 1000);
+
+    // a) Una mesa sin reserva: abrir, cargar, cerrar y pagar desde el celular
+    const opened = await openTab({ tableNumber: 1 });
+    const tabId = opened.body?.id;
+    check('el dueño abre la cuenta de la mesa 1 (201)', opened.status === 201 && opened.body.status === 'OPEN', `${opened.status} ${JSON.stringify(opened.body)}`);
+    check('la misma mesa no puede tener dos cuentas a la vez (409)', (await openTab({ tableNumber: 1 })).status === 409);
+    check('un cliente no ve las cuentas del local (404)', (await http('GET', `${base}/tabs`, { token: customer })).status === 404);
+    const added = await addDish(tabId, 2);
+    check('carga 2 platos con el precio de la carta', added.status === 201 && added.body.totalCents === 2_500_000, `${added.status} ${JSON.stringify(added.body)}`);
+
+    const closed = await closeTab(tabId);
+    const code = closed?.payToken;
+    check('al cerrar, el total queda fijo y sale el código del QR', closed?.status === 'CLOSED' && closed.amountDueCents === 2_500_000 && /^[A-Za-z0-9_-]{32}$/.test(code ?? ''), JSON.stringify(closed));
+    check('ya no se pueden agregar platos (409)', (await addDish(tabId, 1)).status === 409);
+
+    const page = await waitPublic('el cobro de la cuenta (lo crea el evento tab.closed)', code, (body) => body.payment !== null);
+    check('sin sesión se ve el detalle y el cobro pendiente, sin datos del dueño', page.tab.amountDueCents === 2_500_000 && page.tab.items.length === 1 && page.payment.status === 'PENDING' && !('ownerId' in page.tab), JSON.stringify(page));
+
+    const declined = await payTab(code, 'tok_declined');
+    check('una tarjeta rechazada no anula nada: el cobro sigue pendiente, con el motivo', declined.status === 200 && declined.body.status === 'PENDING' && !!declined.body.failureReason, JSON.stringify(declined.body));
+    const key = randomUUID();
+    const approved = await payTab(code, 'tok_approved', key);
+    check('con otra tarjeta se aprueba (200 SUCCEEDED)', approved.status === 200 && approved.body.status === 'SUCCEEDED', JSON.stringify(approved.body));
+    const replay = await payTab(code, 'tok_approved', key);
+    check('repetir con la misma Idempotency-Key no cobra de nuevo', replay.status === 200 && replay.headers.get('idempotent-replayed') === 'true');
+    check('pagar otra vez con otra clave da 409 (ya está paga)', (await payTab(code, 'tok_approved')).status === 409);
+
+    await waitPublic('la cuenta paga (evento tab-payment.succeeded)', code, (body) => body.tab.status === 'PAID');
+    check('la cuenta queda PAID', true);
+    const notice = await waitFor('aviso al dueño de que la mesa pagó', async () =>
+      (await http('GET', `${BFF}/notifications?limit=50`, { token: owner })).body.data.find((n) => n.type === 'OWNER_TAB_PAID' && n.body.includes(`E2E Resto ${RUN}`)),
+    );
+    check('al dueño le llega "La mesa 1 pagó" (evento tab.paid)', notice.title === 'La mesa 1 pagó', JSON.stringify(notice));
+
+    // b) Con reserva: la seña ya pagada se descuenta, y un pago lento se resuelve por webhook
+    const booked = (await reserve(slot(freshDay(), '13:00'))).body;
+    await payOk(booked.id, 'tok_approved');
+    await waitStatus(booked.id, 'CONFIRMED');
+    const withReservation = await openTab({ reservationId: booked.id });
+    check('la mesa se liberó al pagar y se abre otra cuenta, desde la reserva, con su seña', withReservation.status === 201 && withReservation.body.depositCents === booked.depositCents, `${withReservation.status} ${JSON.stringify(withReservation.body)}`);
+    await addDish(withReservation.body.id, 1);
+    const closedWithDeposit = await closeTab(withReservation.body.id);
+    check('al cerrar se descuenta la seña', closedWithDeposit.amountDueCents === 1_250_000 - booked.depositCents, JSON.stringify(closedWithDeposit));
+    await waitPublic('el cobro de la cuenta con seña', closedWithDeposit.payToken, (body) => body.payment !== null);
+    const slow = await payTab(closedWithDeposit.payToken, 'tok_slow');
+    check('con la pasarela lenta responde 202 PROCESSING', slow.status === 202 && slow.body.status === 'PROCESSING', `${slow.status} ${JSON.stringify(slow.body)}`);
+    await waitPublic('la cuenta paga por webhook', closedWithDeposit.payToken, (body) => body.tab.status === 'PAID', 30_000);
+    check('el webhook confirma el pago y la cuenta queda PAID', true);
+
+    // c) Anulada: el QR deja de servir
+    const third = (await openTab({ tableNumber: 1 })).body;
+    await addDish(third.id, 1);
+    const closedThird = await closeTab(third.id);
+    const cancelled = await http('POST', `${BFF}/owner/tabs/${third.id}/cancel`, { token: owner });
+    check('el dueño anula una cuenta que esperaba el pago', cancelled.status === 200 && cancelled.body.status === 'CANCELLED', JSON.stringify(cancelled.body));
+    check('el QR de una cuenta anulada da 404', (await publicTab(closedThird.payToken)).status === 404);
+    check('un código inventado da 404', (await publicTab('x'.repeat(32))).status === 404);
+
+    if (dishId) await http('DELETE', `${base}/menu-items/${dishId}`, { token: owner });
   }
 
   // ------------------------------------------------------------------ 7

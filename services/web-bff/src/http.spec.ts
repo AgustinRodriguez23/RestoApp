@@ -26,6 +26,7 @@ describe('web-bff (HTTP + servicios falsos)', () => {
   let reservations: FakeService;
   let payments: FakeService;
   let notifications: FakeService;
+  let tabs: FakeService;
   let jwt: JwtService;
 
   const token = (sub = 'user-1') => jwt.sign({ sub, email: `${sub}@example.com`, role: 'CUSTOMER' });
@@ -40,7 +41,8 @@ describe('web-bff (HTTP + servicios falsos)', () => {
   };
 
   beforeAll(async () => {
-    [auth, restaurants, reservations, payments, notifications] = await Promise.all([
+    [auth, restaurants, reservations, payments, notifications, tabs] = await Promise.all([
+      FakeService.start(),
       FakeService.start(),
       FakeService.start(),
       FakeService.start(),
@@ -54,6 +56,7 @@ describe('web-bff (HTTP + servicios falsos)', () => {
       RESERVATIONS_SERVICE_URL: reservations.url,
       PAYMENTS_SERVICE_URL: payments.url,
       NOTIFICATIONS_SERVICE_URL: notifications.url,
+      TABS_SERVICE_URL: tabs.url,
       PAYMENT_LOOKUP_ATTEMPTS: '3',
       PAYMENT_LOOKUP_DELAY_MS: '0',
       UPSTREAM_TIMEOUT_MS: '400',
@@ -72,12 +75,12 @@ describe('web-bff (HTTP + servicios falsos)', () => {
 
   afterAll(async () => {
     await app.close();
-    await Promise.all([auth.stop(), restaurants.stop(), reservations.stop(), payments.stop(), notifications.stop()]);
+    await Promise.all([auth.stop(), restaurants.stop(), reservations.stop(), payments.stop(), notifications.stop(), tabs.stop()]);
     jest.restoreAllMocks();
   });
 
   beforeEach(() => {
-    for (const fake of [auth, restaurants, reservations, payments, notifications]) fake.reset(() => fail(404, 'ruta no definida en el test'));
+    for (const fake of [auth, restaurants, reservations, payments, notifications, tabs]) fake.reset(() => fail(404, 'ruta no definida en el test'));
   });
 
   describe('autenticación', () => {
@@ -1072,6 +1075,194 @@ describe('web-bff (HTTP + servicios falsos)', () => {
     });
   });
 
+  describe('cuentas de las mesas (/owner, dueño)', () => {
+    const TAB_ID = '5c1d2e3f-2222-4c0e-9d3a-7a1f2b6c9d10';
+    const ITEM_ID = '6d2e3f4a-3333-4c0e-9d3a-7a1f2b6c9d10';
+    const DISH = '64b7f0c2a1b2c3d4e5f6071a';
+    const asOwner = () => `Bearer ${jwt.sign({ sub: 'owner-1', email: 'o@example.com', role: 'RESTAURANT_OWNER' })}`;
+    const tab = (status = 'OPEN') => ({ id: TAB_ID, restaurantId: RID, tableNumber: 4, status, items: [], totalCents: 0, depositCents: 0, amountDueCents: 0 });
+
+    it('lista las cuentas activas del local, con el restaurante y los filtros como query', async () => {
+      tabs.handler = () => ok([tab()]);
+      const bearer = asOwner();
+
+      const res = await server().get(`/owner/restaurants/${RID}/tabs?status=CLOSED&limit=10`).set('Authorization', bearer).expect(200);
+
+      expect(res.body).toEqual([tab()]);
+      expect(tabs.calls[0].path.split('?')[0]).toBe('/tabs');
+      expect(query(tabs.calls[0])).toEqual({ restaurantId: RID, status: 'CLOSED', limit: '10' });
+      expect(tabs.calls[0].headers.authorization).toBe(bearer);
+    });
+
+    it('abrir manda el restaurante de la ruta junto con la mesa o la reserva, y reenvía el token (tabs consulta la reserva con él)', async () => {
+      tabs.handler = () => ({ status: 201, body: tab() });
+      const bearer = asOwner();
+
+      await server().post(`/owner/restaurants/${RID}/tabs`).set('Authorization', bearer).send({ tableNumber: 4 }).expect(201);
+      await server().post(`/owner/restaurants/${RID}/tabs`).set('Authorization', bearer).send({ reservationId: RES_ID }).expect(201);
+
+      expect(tabs.calls.map((c) => [c.method, c.path, c.body])).toEqual([
+        ['POST', '/tabs', { restaurantId: RID, tableNumber: 4 }],
+        ['POST', '/tabs', { restaurantId: RID, reservationId: RES_ID }],
+      ]);
+      expect(tabs.calls[1].headers.authorization).toBe(bearer);
+    });
+
+    it('agregar y quitar platos, cerrar y anular van a la cuenta (cerrar y anular responden 200)', async () => {
+      tabs.handler = () => ok(tab());
+      const bearer = asOwner();
+
+      await server().post(`/owner/tabs/${TAB_ID}/items`).set('Authorization', bearer).send({ menuItemId: DISH, variantName: 'A punto', quantity: 2 }).expect(201);
+      await server().delete(`/owner/tabs/${TAB_ID}/items/${ITEM_ID}`).set('Authorization', bearer).expect(200);
+      await server().post(`/owner/tabs/${TAB_ID}/close`).set('Authorization', bearer).expect(200);
+      await server().post(`/owner/tabs/${TAB_ID}/cancel`).set('Authorization', bearer).expect(200);
+      await server().get(`/owner/tabs/${TAB_ID}`).set('Authorization', bearer).expect(200);
+
+      expect(tabs.calls.map((c) => `${c.method} ${c.path}`)).toEqual([
+        `POST /tabs/${TAB_ID}/items`,
+        `DELETE /tabs/${TAB_ID}/items/${ITEM_ID}`,
+        `POST /tabs/${TAB_ID}/close`,
+        `POST /tabs/${TAB_ID}/cancel`,
+        `GET /tabs/${TAB_ID}`,
+      ]);
+      expect(tabs.calls[0].body).toEqual({ menuItemId: DISH, variantName: 'A punto', quantity: 2 });
+    });
+
+    it('rechaza sin llamar al servicio: ids mal formados, cantidad inválida, estado inventado o campos de más', async () => {
+      const bearer = asOwner();
+
+      await server().get('/owner/restaurants/nope/tabs').set('Authorization', bearer).expect(400);
+      await server().get(`/owner/restaurants/${RID}/tabs?status=PAGADA`).set('Authorization', bearer).expect(400);
+      await server().post(`/owner/restaurants/${RID}/tabs`).set('Authorization', bearer).send({ tableNumber: 4, restaurantId: RID2 }).expect(400);
+      await server().post(`/owner/tabs/${TAB_ID}/items`).set('Authorization', bearer).send({ menuItemId: DISH, quantity: 0 }).expect(400);
+      await server().post('/owner/tabs/123/close').set('Authorization', bearer).expect(400);
+
+      expect(tabs.calls).toHaveLength(0);
+    });
+
+    it('sin token es 401; los errores de tabs-service (404 ajeno, 409 mesa ocupada) llegan tal cual', async () => {
+      await server().get(`/owner/restaurants/${RID}/tabs`).expect(401);
+      expect(tabs.calls).toHaveLength(0);
+
+      tabs.handler = (call) => (call.method === 'GET' ? fail(404, 'Restaurante no encontrado') : fail(409, 'La mesa 4 ya tiene una cuenta abierta'));
+      const bearer = asOwner();
+
+      expect((await server().get(`/owner/restaurants/${RID}/tabs`).set('Authorization', bearer)).status).toBe(404);
+      const res = await server().post(`/owner/restaurants/${RID}/tabs`).set('Authorization', bearer).send({ tableNumber: 4 });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('La mesa 4 ya tiene una cuenta abierta');
+    });
+
+    it('si tabs-service falla al cerrar, el POST NO se reintenta', async () => {
+      tabs.handler = () => fail(500, 'caído');
+
+      await server().post(`/owner/tabs/${TAB_ID}/close`).set('Authorization', asOwner()).expect(502);
+
+      expect(tabs.calls).toHaveLength(1);
+    });
+  });
+
+  describe('pagar la cuenta con el QR (/tabs/:code, sin sesión)', () => {
+    const KEY = 'c2a7e4b1-6d2f-4a7e-8b66-3e2f8d2f9b21';
+    /** Cada test usa su propio código: el límite de pedidos cuenta por IP + código. */
+    let n = 0;
+    const newCode = () => `qr${String(++n).padStart(4, '0')}`.padEnd(32, 'x');
+    const publicTab = { restaurantName: 'La Parrilla', tableNumber: 4, status: 'CLOSED', currency: 'ARS', items: [], totalCents: 4_000_000, depositCents: 800_000, amountDueCents: 3_200_000 };
+    const tabPayment = (status = 'PENDING') => ({ status, amountCents: 3_200_000, currency: 'ARS', failureReason: null, paidAt: null, refundedAt: null });
+
+    it('junta la cuenta y el cobro en una respuesta, consultando los dos servicios a la vez y sin pedir token', async () => {
+      const code = newCode();
+      tabs.handler = () => ({ body: publicTab, delayMs: 150 });
+      payments.handler = () => ({ body: tabPayment(), delayMs: 150 });
+
+      const started = Date.now();
+      const res = await server().get(`/tabs/${code}`).expect(200);
+
+      expect(Date.now() - started).toBeLessThan(290);
+      expect(res.body).toEqual({ tab: publicTab, payment: tabPayment(), warnings: [] });
+      expect(tabs.calls[0].path).toBe(`/tabs/public/${code}`);
+      expect(payments.calls[0].path).toBe(`/tab-payments/${code}`);
+      expect(tabs.calls[0].headers.authorization).toBeUndefined();
+    });
+
+    it('recién cerrada el cobro todavía no existe: payment null, sin aviso (la página vuelve a consultar)', async () => {
+      tabs.handler = () => ok(publicTab);
+      payments.handler = () => fail(404, 'Cobro no encontrado');
+
+      const res = await server().get(`/tabs/${newCode()}`).expect(200);
+
+      expect(res.body).toEqual({ tab: publicTab, payment: null, warnings: [] });
+    });
+
+    it('si payments-service está caído, igual se ve la cuenta, con un aviso', async () => {
+      tabs.handler = () => ok(publicTab);
+      payments.handler = () => fail(500, 'caído');
+
+      const res = await server().get(`/tabs/${newCode()}`).expect(200);
+
+      expect(res.body).toMatchObject({ tab: publicTab, payment: null, warnings: [{ section: 'payment' }] });
+    });
+
+    it('si la cuenta no existe (o se anuló), 404; un código con otra forma ni se consulta', async () => {
+      tabs.handler = () => fail(404, 'Cuenta no encontrada');
+      payments.handler = () => fail(404, 'Cobro no encontrado');
+
+      expect((await server().get(`/tabs/${newCode()}`)).status).toBe(404);
+      tabs.reset();
+      payments.reset();
+      expect((await server().get('/tabs/corto')).status).toBe(404);
+      expect((await server().post('/tabs/con.punto.y.32.caracteres.de.largo/pay').set('Idempotency-Key', KEY).send({ token: 'tok_approved' })).status).toBe(404);
+      expect([...tabs.calls, ...payments.calls]).toHaveLength(0);
+    });
+
+    it('pagar reenvía el medio de pago y la Idempotency-Key a payments-service; el 202 llega como 202', async () => {
+      const code = newCode();
+      payments.handler = () => ({ status: 202, body: tabPayment('PROCESSING'), headers: { 'Idempotent-Replayed': 'true' } });
+
+      const res = await server().post(`/tabs/${code}/pay`).set('Idempotency-Key', KEY).send({ token: 'tok_slow' });
+
+      expect(res.status).toBe(202);
+      expect(res.body).toMatchObject({ status: 'PROCESSING' });
+      expect(res.headers['idempotent-replayed']).toBe('true');
+      expect(payments.calls[0]).toMatchObject({ method: 'POST', path: `/tab-payments/${code}/pay`, body: { token: 'tok_slow' } });
+      expect(payments.calls[0].headers['idempotency-key']).toBe(KEY);
+    });
+
+    it('sin Idempotency-Key o sin medio de pago, 400 sin cobrar nada; un 409 (ya paga) llega tal cual', async () => {
+      const code = newCode();
+      await server().post(`/tabs/${code}/pay`).send({ token: 'tok_approved' }).expect(400);
+      await server().post(`/tabs/${code}/pay`).set('Idempotency-Key', KEY).send({}).expect(400);
+      expect(payments.calls).toHaveLength(0);
+
+      payments.handler = () => fail(409, 'La cuenta ya está paga');
+      const res = await server().post(`/tabs/${code}/pay`).set('Idempotency-Key', KEY).send({ token: 'tok_approved' });
+      expect(res.status).toBe(409);
+      expect(res.body.message).toBe('La cuenta ya está paga');
+    });
+
+    it('si payments-service falla al cobrar, el POST NO se reintenta (no cobrar dos veces)', async () => {
+      payments.handler = () => fail(500, 'caído');
+
+      await server().post(`/tabs/${newCode()}/pay`).set('Idempotency-Key', KEY).send({ token: 'tok_approved' }).expect(502);
+
+      expect(payments.calls).toHaveLength(1);
+    });
+
+    it('límite de pedidos: el intento de pago 11 del mismo código en un minuto es 429, y otra mesa no se ve afectada', async () => {
+      const code = newCode();
+      payments.handler = () => ok(tabPayment('SUCCEEDED'));
+      const pay = (c: string) => server().post(`/tabs/${c}/pay`).set('Idempotency-Key', KEY).send({ token: 'tok_approved' });
+
+      for (let i = 0; i < 10; i++) expect((await pay(code)).status).toBe(200);
+      const blocked = await pay(code);
+
+      expect(blocked.status).toBe(429);
+      expect(blocked.body).toMatchObject({ statusCode: 429, error: 'Too Many Requests', message: expect.stringMatching(/Demasiados pedidos/) });
+      expect(payments.calls).toHaveLength(10);
+      expect((await pay(newCode())).status).toBe(200);
+    });
+  });
+
   describe('trazabilidad de logs', () => {
     type Line = Record<string, unknown>;
     let lines: Line[];
@@ -1166,12 +1357,12 @@ describe('web-bff (HTTP + servicios falsos)', () => {
     });
 
     it('los chequeos de salud no ensucian los logs normales (quedan en debug)', async () => {
-      for (const fake of [auth, restaurants, reservations, payments, notifications]) fake.handler = () => ok({ status: 'ok' });
+      for (const fake of [auth, restaurants, reservations, payments, notifications, tabs]) fake.handler = () => ok({ status: 'ok' });
 
       await server().get('/health').set('x-correlation-id', 'traza-e2e-0007');
 
       const mine = of('traza-e2e-0007');
-      expect(mine).toHaveLength(6); // la request de entrada + las 5 llamadas a los servicios
+      expect(mine).toHaveLength(7); // la request de entrada + las 6 llamadas a los servicios
       expect(mine.every((l) => l.level === 'debug')).toBe(true);
     });
 
@@ -1192,7 +1383,7 @@ describe('web-bff (HTTP + servicios falsos)', () => {
 
   describe('GET /health', () => {
     it('ok si todos los servicios responden', async () => {
-      for (const fake of [auth, restaurants, reservations, payments, notifications]) fake.handler = () => ok({ status: 'ok' });
+      for (const fake of [auth, restaurants, reservations, payments, notifications, tabs]) fake.handler = () => ok({ status: 'ok' });
 
       const res = await server().get('/health');
 
@@ -1200,7 +1391,7 @@ describe('web-bff (HTTP + servicios falsos)', () => {
       expect(res.body).toEqual({
         status: 'ok',
         service: 'web-bff',
-        upstreams: { auth: 'up', restaurants: 'up', reservations: 'up', payments: 'up', notifications: 'up' },
+        upstreams: { auth: 'up', restaurants: 'up', reservations: 'up', payments: 'up', notifications: 'up', tabs: 'up' },
       });
     });
 
@@ -1209,6 +1400,7 @@ describe('web-bff (HTTP + servicios falsos)', () => {
       restaurants.handler = () => ok({});
       payments.handler = () => ok({});
       notifications.handler = () => ok({});
+      tabs.handler = () => ok({});
       reservations.handler = () => fail(500, 'caído');
 
       const res = await server().get('/health');
@@ -1254,6 +1446,12 @@ describe('web-bff (HTTP + servicios falsos)', () => {
           '/owner/restaurants/{restaurantId}/menu-items/{itemId}',
           '/owner/restaurants/{id}/reservations',
           '/owner/restaurants/{id}/summary',
+          '/owner/restaurants/{restaurantId}/tabs',
+          '/owner/tabs/{id}',
+          '/owner/tabs/{id}/items',
+          '/owner/tabs/{id}/items/{itemId}',
+          '/owner/tabs/{id}/close',
+          '/owner/tabs/{id}/cancel',
           '/reservations',
           '/reservations/mine',
           '/reservations/{id}',
@@ -1262,6 +1460,8 @@ describe('web-bff (HTTP + servicios falsos)', () => {
           '/reservations/{id}/payment',
           '/restaurants',
           '/restaurants/{id}/overview',
+          '/tabs/{code}',
+          '/tabs/{code}/pay',
         ].sort(),
       );
     });

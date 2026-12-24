@@ -7,10 +7,12 @@ import { NotificationsPage } from './pages/NotificationsPage';
 import { OwnerPage } from './pages/OwnerPage';
 import { OwnerRequestPage } from './pages/OwnerRequestPage';
 import { PaymentPage } from './pages/PaymentPage';
+import { PayTabPage } from './pages/PayTabPage';
 import { ReservationsPage } from './pages/ReservationsPage';
 import { RestaurantFormPage } from './pages/RestaurantFormPage';
 import { RestaurantPage } from './pages/RestaurantPage';
 import { RestaurantsPage } from './pages/RestaurantsPage';
+import { TablesPage } from './pages/TablesPage';
 
 function NotFound() {
   return (
@@ -30,6 +32,8 @@ export function App() {
         <Route index element={<RestaurantsPage />} />
         <Route path="restaurantes/:id" element={<RestaurantPage />} />
         <Route path="ingresar" element={<LoginPage />} />
+        {/* Sin sesión: quien escanea el QR de la mesa no necesita cuenta. La llave es el código */}
+        <Route path="pagar/:code" element={<PayTabPage />} />
         <Route element={<RequireAuth />}>
           <Route path="notificaciones" element={<NotificationsPage />} />
           <Route path="reservas" element={<ReservationsPage />} />
@@ -37,6 +41,7 @@ export function App() {
           <Route path="quiero-ser-dueno" element={<OwnerRequestPage />} />
           <Route element={<RequireRole role="RESTAURANT_OWNER" />}>
             <Route path="panel" element={<OwnerPage />} />
+            <Route path="panel/mesas" element={<TablesPage />} />
             <Route path="panel/restaurantes/nuevo" element={<RestaurantFormPage />} />
             <Route path="panel/restaurantes/:id" element={<RestaurantFormPage />} />
             <Route path="panel/restaurantes/:id/carta" element={<MenuPage />} />

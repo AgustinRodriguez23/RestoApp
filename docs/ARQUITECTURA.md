@@ -32,7 +32,7 @@ Documentación técnica completa, fase por fase: qué se hizo, por qué, cómo s
 | `reservations-service` | Reservas, disponibilidad, estados, seña y vencimiento | PostgreSQL | 3003 | ✅ Fase 3 y 6 |
 | `payments-service` | Seña y cobro, idempotencia, webhooks, reembolsos | PostgreSQL | 3004 | ✅ Fase 6 |
 | `notifications-service` | Consume eventos de reservas y de las solicitudes para ser dueño, y arma la bandeja de avisos | MongoDB | 3005 | ✅ Notificaciones |
-| `tabs-service` | La cuenta de cada mesa: platos consumidos, seña descontada y código para pagar con QR | PostgreSQL | 3006 | 🚧 Cuenta y cobro con QR (faltan las pantallas) |
+| `tabs-service` | La cuenta de cada mesa: platos consumidos, seña descontada y código para pagar con QR | PostgreSQL | 3006 | 🚧 Cuenta, cobro con QR y pantallas (falta llevarlo a producción) |
 | `web-bff` | Entrada única del frontend, agrega datos | — | 3000 | ✅ Fase 4 |
 | `web` (`apps/web`) | Frontend React: buscar, reservar, pagar la seña | — | 5173 | ✅ Fase 7 |
 | `redis` | Caché de lecturas de `restaurants-service` | — | 6379 | ✅ Fase 8 |
@@ -323,6 +323,12 @@ Es la única puerta que usará el frontend. Valida el JWT, reenvía a los servic
 | PATCH, DELETE | `/owner/restaurants/:id/menu-items/:itemId` | **Dueño**: edita, pausa (`available: false`) o quita un plato |
 | GET | `/owner/restaurants/:id/reservations` | **Dueño**: reservas del local (`date`, `status`, `page`, `limit`) |
 | PATCH | `/owner/reservations/:id/status` | **Dueño**: `COMPLETED` (asistió) o `NO_SHOW` (no vino). Para cancelar se usa `POST /reservations/:id/cancel`, que ya acepta al dueño |
+| GET, POST | `/owner/restaurants/:id/tabs` | **Dueño**: las cuentas activas del local / abrir una (`{ tableNumber }` o `{ reservationId }`) |
+| GET | `/owner/tabs/:id` | **Dueño**: una cuenta con sus platos y totales |
+| POST, DELETE | `/owner/tabs/:id/items`, `/owner/tabs/:id/items/:itemId` | **Dueño**: agregar o quitar un plato |
+| POST | `/owner/tabs/:id/close`, `/owner/tabs/:id/cancel` | **Dueño**: cerrar (sale el código del QR) o anular |
+| GET | `/tabs/:code` | **Sin sesión, agregada**: la cuenta del QR (tabs) + el estado de su cobro (payments). Con límite de pedidos |
+| POST | `/tabs/:code/pay` | **Sin sesión**: paga la cuenta (header `Idempotency-Key` obligatorio). Con límite de pedidos |
 | GET | `/health` | Estado del BFF y de cada servicio (`ok` / `degraded`) |
 
 ### Decisiones de diseño
@@ -467,6 +473,8 @@ Con `npm run up` el frontend también se levanta en http://localhost:5173 (conte
 | `/panel` | **Dueño**: reservas del local por día y estado, «Asistió» / «No vino» y cancelar (ver «Panel del dueño») |
 | `/panel/restaurantes/nuevo`, `/panel/restaurantes/:id` | **Dueño**: crear / editar / eliminar un restaurante con sus mesas y horarios |
 | `/panel/restaurantes/:id/carta` | **Dueño**: agregar, editar, pausar y quitar platos (precio, alérgenos, variantes) |
+| `/panel/mesas` | **Dueño**: la cuenta de cada mesa: abrir, cargar platos, cerrar y mostrar el QR (ver «La cuenta de la mesa») |
+| `/pagar/:codigo` | **Sin sesión**: lo que abre quien escanea el QR: el detalle de la cuenta y el pago |
 
 ### Dónde vive cada tipo de estado (y por qué)
 
@@ -808,7 +816,15 @@ tabs ──tab.cancelled──▶ payments: anula el cobro, o lo devuelve si alg
 - **Sin usuario, la idempotencia se separa por el código del QR** (`tab:<código>`) en vez de por el `sub` del token. Si dos personas de la mesa pagan a la vez, el lock de la fila hace que cobre una sola y la otra reciba 409.
 - **Anular la cuenta mientras se cobra.** Un cobro en curso (`PROCESSING`) no se puede cortar: se anota `cancelRequestedAt` y, cuando llega el resultado, se devuelve (si se aprobó) o se anula (si se rechazó). Si alguien ya pagó cuando llega la anulación, se devuelve. Del lado de tabs, un pago de una cuenta ya anulada no la revive. Así, pase lo que pase con el orden de los eventos, una cuenta anulada nunca se queda con la plata.
 - **Si la anulación llega antes que `tab.closed`** (los reintentos pueden reordenar), falla con un error común y se reintenta con demora hasta que exista el cobro, igual que con las reservas.
-- **El límite de pedidos** para frenar a quien pruebe códigos al azar va en el BFF, junto con las rutas públicas (próximo PR). El código tiene 24 bytes al azar: adivinarlo no es realista, pero no hay que regalar intentos.
+
+### Las rutas públicas en el BFF y las pantallas
+
+- **Una sola consulta para la página del QR.** `GET /tabs/:code` pide la cuenta a tabs-service y el cobro a payments-service a la vez. Sin la cuenta no hay nada que mostrar: su error se propaga. El cobro es un complemento: si todavía no existe (se crea por un evento instantes después de cerrar) llega `null`, y si payments-service no responde llega `null` con un aviso, así la persona igual ve lo que consumió.
+- **El límite de pedidos no es para frenar a quien prueba códigos**: son 24 bytes al azar (192 bits), adivinar uno es imposible. Es para que nadie use las rutas públicas para cargar a tabs, payments y la pasarela. Todo un restaurante sale a internet con la misma IP (el Wi-Fi del local), así que el límite fino es **por IP y código** (60 consultas por minuto, la página consulta cada 2 s mientras espera; 10 intentos de pago) y el de la IP sola es generoso (300). Un código con otra forma da 404 sin consultar a nadie.
+- **El `ThrottlerModule` es global** y ya lo configura auth con sus límites: un segundo `forRoot` chocaría con ese. Las rutas del QR usan un guard propio que trae sus opciones y comparte el almacenamiento (las claves llevan el nombre de la ruta, así que los contadores no se mezclan).
+- **Panel → Mesas y cuentas** (`/panel/mesas`). Cada mesa del restaurante dice si está libre, abierta (con el total) o esperando el pago. Una mesa libre se abre sin reserva o con una de las reservas de hoy en esa mesa, para descontar la seña. Al cerrar aparece el **QR** (`qrcode.react`, sin dependencias) con un link a la página de pago, cómodo para probar la demo desde la misma compu. Mientras alguna cuenta espera el pago, la lista se refresca cada 5 s y la mesa se libera sola cuando pagan.
+- **Página pública `/pagar/:codigo`**, fuera del login. Muestra el detalle con la seña descontada y los medios de prueba de la pasarela. Consulta cada 2 s solo mientras el resultado puede cambiar sin que nadie toque nada (el cobro todavía no existe, la pasarela procesa, o el pago se aprobó y la cuenta todavía no se marcó paga).
+- **La clave de idempotencia se renueva después de un rechazo.** Mientras no cambie el medio de pago se reusa (reintentar tras un corte no cobra dos veces), pero un rechazo termina ese intento: con la misma clave el servidor devolvería el rechazo guardado en vez de volver a probar.
 
 ## Notificaciones (`notifications-service`)
 

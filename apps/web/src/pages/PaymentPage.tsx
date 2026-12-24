@@ -4,7 +4,7 @@ import { isSettling, usePayReservation, useReservation } from '../api/hooks';
 import { Comanda } from '../components/Comanda';
 import { Button, ErrorNotice, Spinner } from '../components/ui';
 import { ApiError } from '../lib/api';
-import { formatMoney, newIdempotencyKey, remaining } from '../lib/format';
+import { failureReasonLabel, formatMoney, newIdempotencyKey, remaining } from '../lib/format';
 import { useAppDispatch } from '../store';
 import { toastActions } from '../store/toastSlice';
 
@@ -119,7 +119,7 @@ export function PaymentPage() {
                 key={card.token}
                 className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${token === card.token ? 'border-sifon bg-sifon-soft' : 'border-line hover:border-sifon'}`}
               >
-                <input type="radio" name="token" className="mt-1 accent-sifon" value={card.token} checked={token === card.token} onChange={() => setToken(card.token)} />
+                <input type="radio" name="token" className="mt-1 shrink-0 accent-sifon" value={card.token} checked={token === card.token} onChange={() => setToken(card.token)} />
                 <span className="grid">
                   <span className="font-medium">{card.label}</span>
                   <span className="text-sm text-muted">{card.hint}</span>
@@ -130,7 +130,7 @@ export function PaymentPage() {
 
           {pay.data && !pay.data.processing && pay.data.payment.status === 'FAILED' && (
             <ErrorNotice
-              error={new Error(pay.data.payment.failureReason ?? 'La pasarela rechazó el pago.')}
+              error={new Error(pay.data.payment.failureReason ? failureReasonLabel(pay.data.payment.failureReason) : 'La pasarela rechazó el pago.')}
               title="Pago rechazado. La reserva se cancela y la mesa queda libre."
             />
           )}
@@ -152,7 +152,7 @@ export function PaymentPage() {
           <p className="font-semibold">
             {reservation.status === 'EXPIRED' ? 'Pasó el plazo para pagar y liberamos la mesa.' : 'La reserva está cancelada y la mesa quedó libre.'}
           </p>
-          {payment?.failureReason && <p className="text-sm">Motivo: {payment.failureReason}</p>}
+          {payment?.failureReason && <p className="text-sm">Motivo: {failureReasonLabel(payment.failureReason)}</p>}
           <Link to={`/restaurantes/${reservation.restaurantId}`} className="font-semibold underline">
             Reservar otro horario
           </Link>
