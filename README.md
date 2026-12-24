@@ -1,12 +1,12 @@
 # RestoApp
 
-Plataforma de **reservas de restaurantes con seña**. El cliente elige un restaurante, un día y un horario, paga una seña para retener la mesa y recibe la confirmación. El dueño administra sus locales, la carta y las reservas del día.
+Plataforma de **reservas de restaurantes con seña**. El cliente elige un restaurante, un día y un horario, paga una seña para retener la mesa y recibe la confirmación. El dueño administra sus locales, la carta y las reservas del día, y al final de la comida le cobra la cuenta a cada mesa con un QR.
 
 Por dentro es un sistema de **microservicios** con NestJS que se coordinan por eventos, el tipo de arquitectura que usan las empresas cuando un solo backend ya no alcanza.
 
 🔗 **Demo en vivo:** https://restoapp.duckdns.org. En «Ingresar» están los botones **Probar como dueño** y **Probar como cliente**, para entrar sin registrarse.
 
-> Los pagos son simulados: no se cobra dinero real. Al pagar la seña se elige un medio de prueba (aprobado, rechazado, lento...) para ver cómo responde el sistema en cada caso.
+> Los pagos son simulados: no se cobra dinero real. Al pagar la seña o la cuenta se elige un medio de prueba (aprobado, rechazado, lento...) para ver cómo responde el sistema en cada caso.
 
 | Inicio | Restaurante | En el celular |
 |---|---|---|
@@ -20,6 +20,7 @@ Por dentro es un sistema de **microservicios** con NestJS que se coordinan por e
 - **Reservar una mesa**: se elige la cantidad de personas y el día, y la app muestra solo los horarios que tienen mesa libre.
 - **Pagar la seña**: la mesa queda retenida 15 minutos mientras tanto. Si el pago se rechaza o no se completa a tiempo, la reserva se cancela y la mesa vuelve a estar disponible.
 - **Mis reservas**: ver el estado de cada una, pagar las pendientes y cancelar. Cancelando con más de 24 horas de anticipación, la seña se devuelve.
+- **Pagar la cuenta con el QR**: al terminar de comer, se escanea el QR que muestra el mozo y desde el celular se ve el detalle, con la seña ya descontada, y se paga. No hace falta tener cuenta en la app.
 - **Notificaciones**: una bandeja que se llena sola cuando la reserva se confirma, vence, o se cancela por un pago rechazado o porque la canceló el restaurante, cuando se devuelve la seña, y cuando se revisa la solicitud para ser dueño.
 - **Pedir ser dueño**: se mandan los datos del local y, cuando un administrador lo aprueba, aparece el panel del dueño sin cerrar sesión.
 
@@ -27,6 +28,7 @@ Por dentro es un sistema de **microservicios** con NestJS que se coordinan por e
 
 - **Gestionar sus locales**: crear, editar y eliminar restaurantes, con sus mesas y horarios.
 - **Armar la carta**: agregar, editar, pausar y quitar platos.
+- **Llevar la cuenta de cada mesa**: abrirla con una reserva del día o para alguien que llegó sin reservar, cargar los platos de la carta y cerrarla. La seña se descuenta sola y aparece un QR para que la mesa pague. Cuando paga, llega el aviso y la mesa queda libre.
 - **Ver las reservas del local**, con un resumen del día por estado, marcar si el cliente vino o no y cancelar (en ese caso la seña se devuelve siempre).
 - **Enterarse al instante** en la campanita cuando entra una reserva nueva o un cliente cancela una que estaba confirmada.
 
@@ -38,7 +40,7 @@ Por dentro es un sistema de **microservicios** con NestJS que se coordinan por e
 
 ## Detalles técnicos
 
-Seis servicios de backend y un frontend, cada uno con su propia responsabilidad y su propia base de datos. El frontend habla con un único punto de entrada (el BFF), y los servicios que necesitan coordinarse lo hacen con eventos por RabbitMQ en vez de llamarse entre sí.
+Siete servicios de backend y un frontend, cada uno con su propia responsabilidad y su propia base de datos. El frontend habla con un único punto de entrada (el BFF), y los servicios que necesitan coordinarse lo hacen con eventos por RabbitMQ en vez de llamarse entre sí.
 
 ### Stack
 
@@ -59,7 +61,8 @@ Seis servicios de backend y un frontend, cada uno con su propia responsabilidad 
 Navegador ──▶ Caddy (HTTPS) ──▶ nginx (front) ──▶ web-bff ──┬──▶ auth           (PostgreSQL)
                                                              ├──▶ restaurants    (MongoDB + Redis)
                                                              ├──▶ reservations   (PostgreSQL) ─┐
-                                                             ├──▶ payments       (PostgreSQL) ─┼─ RabbitMQ
+                                                             ├──▶ payments       (PostgreSQL) ─┤
+                                                             ├──▶ tabs           (PostgreSQL) ─┼─ RabbitMQ
                                                              └──▶ notifications  (MongoDB) ────┘
 ```
 
@@ -69,7 +72,8 @@ Navegador ──▶ Caddy (HTTPS) ──▶ nginx (front) ──▶ web-bff ─�
 | `restaurants-service` | Restaurantes, mesas, horarios y carta, con caché en Redis |
 | `reservations-service` | Disponibilidad, reservas, seña y vencimiento |
 | `payments-service` | Cobro de la seña, webhooks de la pasarela y reembolsos |
-| `notifications-service` | Escucha los eventos de reservas y de las solicitudes para ser dueño, y arma la bandeja de avisos |
+| `tabs-service` | La cuenta de cada mesa: platos consumidos, seña descontada y código para pagar con QR |
+| `notifications-service` | Escucha los eventos de reservas, de la cuenta de la mesa y de las solicitudes para ser dueño, y arma la bandeja de avisos |
 | `web-bff` | Única puerta del frontend: valida el JWT y junta datos de varios servicios |
 
 ### Cómo funciona una reserva con seña
@@ -81,6 +85,13 @@ Navegador ──▶ Caddy (HTTPS) ──▶ nginx (front) ──▶ web-bff ─�
 5. Si el pago se rechaza, la reserva se cancela y la mesa se libera. Si nadie paga a tiempo, vence sola.
 
 Ningún servicio llama a otro para esto: si `payments-service` se cae un rato, las reservas se siguen tomando y los eventos esperan hasta que vuelva.
+
+### Cómo funciona la cuenta de la mesa
+
+1. El dueño abre la cuenta y carga los platos. `tabs-service` copia el nombre y el precio de la carta en ese momento: si después cambia el precio, la cuenta no cambia.
+2. Al cerrarla se descuenta la seña de la reserva y se genera un código al azar, que es lo que lleva el QR. En la misma transacción queda anotado `tab.closed`, y con ese evento `payments-service` prepara el cobro.
+3. Quien tenga el QR paga desde el celular, sin iniciar sesión. Como esa página es pública, el BFF le pone un límite de pedidos por IP y por código.
+4. Con el pago aprobado, la cuenta pasa a paga y `tab.paid` le deja el aviso al dueño en la campanita.
 
 ### Decisiones destacadas
 
@@ -101,7 +112,7 @@ Ningún servicio llama a otro para esto: si `payments-service` se cae un rato, l
 
 ### Calidad y CI/CD
 
-- **En cada pull request** corren lint, los tests unitarios de los 7 paquetes, los de integración contra PostgreSQL, RabbitMQ y Redis reales, el build de las imágenes y una prueba de punta a punta. Esa prueba levanta el sistema completo con Docker y recorre la saga de la seña y la solicitud para ser dueño con 122 verificaciones.
+- **En cada pull request** corren lint, los tests unitarios de los 8 paquetes, los de integración contra PostgreSQL, RabbitMQ y Redis reales, el build de las imágenes y una prueba de punta a punta. Esa prueba levanta el sistema completo con Docker y recorre la saga de la seña, la solicitud para ser dueño y la cuenta de la mesa con 148 verificaciones.
 - **Al mergear a `main`** se publican las imágenes en GitHub Container Registry, solo si el CI pasó. El servidor usa esas mismas imágenes.
 - **Dependabot** mantiene las dependencias al día.
 
@@ -139,7 +150,6 @@ El detalle de cada decisión, con las alternativas que se descartaron, las medic
 ### Próximos pasos
 
 - **Cobro real con Mercado Pago**: la pasarela ya está detrás de una interfaz, así que sumarla no cambia el resto del servicio.
-- **La cuenta de la mesa**: registrar lo consumido, descontar la seña y cobrar con QR.
 
 ## Contacto
 

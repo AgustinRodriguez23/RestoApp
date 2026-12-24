@@ -19,6 +19,7 @@ El `README.md` es el resumen para quien visita el repo. La arquitectura y las de
 | `services/reservations-service` | reservas, disponibilidad, seña, vencimiento | PostgreSQL | 3003 |
 | `services/payments-service` | cobro de la seña, idempotencia, webhooks, reembolsos | PostgreSQL | 3004 |
 | `services/notifications-service` | bandeja de avisos del cliente (consume eventos) | MongoDB | 3005 |
+| `services/tabs-service` | cuenta de la mesa: platos, seña descontada, código para pagar con QR | PostgreSQL | 3006 |
 | `services/web-bff` | única puerta del frontend; valida JWT y reenvía | — | 3000 |
 | `apps/web` | React + Vite + TypeScript + Tailwind, React Query | — | 5173 |
 
@@ -63,7 +64,7 @@ Integración con otro Postgres: variables `TEST_DB_HOST/PORT/USER/PASSWORD/NAME`
 
 ## CI/CD
 
-`.github/workflows/ci.yml` (lint, unitarios ×7, integración, imágenes, e2e con docker compose, auditoría) y `release.yml` (publica imágenes). Dependabot activo. Al sumar un servicio hay que agregarlo a las matrices de ambos workflows.
+`.github/workflows/ci.yml` (lint, unitarios ×8, integración, imágenes, e2e con docker compose, auditoría) y `release.yml` (publica imágenes). Dependabot activo. Al sumar un servicio hay que agregarlo a las matrices de ambos workflows.
 
 ## Pendientes conocidos
 

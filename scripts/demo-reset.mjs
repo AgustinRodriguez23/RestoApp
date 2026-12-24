@@ -6,7 +6,8 @@
  *   llega al tope de reservas sin pagar.
  * - Dueño de demo: deja UN restaurante modelo, con sus datos, mesas, horarios y carta originales, y borra el resto.
  *   Si el modelo ya existe se corrige en el lugar (no se borra y se crea de nuevo), así conserva su id y su historial
- *   de reservas.
+ *   de reservas. Antes anula las cuentas de mesa que quedaron abiertas o esperando el pago: el próximo visitante
+ *   encuentra todas las mesas libres.
  * - Agenda de ejemplo: para que el panel del dueño no esté vacío, 4 clientes ficticios mantienen reservadas las
  *   próximas noches del restaurante modelo (la mayoría pagadas, alguna con el pago rechazado), y las de días pasados
  *   que siguen confirmadas se marcan como "asistió" o "no vino". Solo se puede reservar a futuro, así que el
@@ -191,12 +192,38 @@ async function resetCustomer(credentials) {
   console.log(`cliente de demo: ${cancelled} reservas por venir canceladas, ${read} avisos marcados como leídos`);
 }
 
+/**
+ * Anula las cuentas abiertas o cerradas sin pagar de un local. Sin filtro, el listado trae justo esas (las activas);
+ * lo anulado deja de aparecer, así que se pide de nuevo hasta que vuelva vacío.
+ */
+async function cancelActiveTabs(token, restaurantId) {
+  let cancelled = 0;
+  for (let round = 0; round < 20; round++) {
+    const active = await http('GET', `/owner/restaurants/${restaurantId}/tabs?limit=50`, { token });
+    if (active.length === 0) break;
+    for (const tab of active) {
+      try {
+        await http('POST', `/owner/tabs/${tab.id}/cancel`, { token });
+        cancelled++;
+      } catch (error) {
+        // 409: justo la pagaron entre el listado y la anulación. Pagada ya no está activa: no hay nada que hacer
+        if (!(error instanceof HttpError && error.status === 409)) throw error;
+      }
+    }
+  }
+  return cancelled;
+}
+
 /** Deja al dueño de demo con el restaurante modelo y nada más. */
 async function resetOwner(credentials) {
   const token = await login(credentials);
   // Los avisos de días anteriores, leídos: así la campanita muestra solo las reservas que la agenda crea esta noche
   const { updated: read } = await http('POST', '/notifications/read-all', { token });
   const mine = await http('GET', '/owner/restaurants', { token });
+
+  // Las cuentas de mesa activas, de todos sus locales (también de los que se van a borrar, para que no queden colgadas)
+  let tabs = 0;
+  for (const restaurant of mine) tabs += await cancelActiveTabs(token, restaurant.id);
 
   // Se conserva el primero que se llame como el modelo (aunque alguien le haya cambiado todo lo demás)
   const keep = mine.find((r) => r.name === MODEL_RESTAURANT.name) ?? null;
@@ -220,7 +247,8 @@ async function resetOwner(credentials) {
 
   console.log(
     `dueño de demo: restaurante modelo ${keep ? 'corregido' : 'creado'} (${id}), ${extra.length} restaurantes de más borrados, ` +
-      `carta recargada (${items.length} platos borrados, ${MODEL_MENU.length} creados), ${read} avisos marcados como leídos`,
+      `carta recargada (${items.length} platos borrados, ${MODEL_MENU.length} creados), ${tabs} cuentas de mesa anuladas, ` +
+      `${read} avisos marcados como leídos`,
   );
   return { token, restaurantId: id };
 }
