@@ -20,7 +20,8 @@ Documentación técnica completa, fase por fase: qué se hizo, por qué, cómo s
                        ▲  │            ▲
                        └──┴─ RabbitMQ ─┘
                               │
-                              └──▶ notifications (MongoDB) ◀── también lo consulta el BFF
+                              ├──▶ notifications (MongoDB) ◀── también lo consulta el BFF
+                              └─◀▶ tabs (PG) ◀── también lo consulta el BFF; lee carta y seña por HTTP
 
   Todos → logs JSON con correlationId → Loki → Grafana
 ```
@@ -32,7 +33,7 @@ Documentación técnica completa, fase por fase: qué se hizo, por qué, cómo s
 | `reservations-service` | Reservas, disponibilidad, estados, seña y vencimiento | PostgreSQL | 3003 | ✅ Fase 3 y 6 |
 | `payments-service` | Seña y cobro, idempotencia, webhooks, reembolsos | PostgreSQL | 3004 | ✅ Fase 6 |
 | `notifications-service` | Consume eventos de reservas y de las solicitudes para ser dueño, y arma la bandeja de avisos | MongoDB | 3005 | ✅ Notificaciones |
-| `tabs-service` | La cuenta de cada mesa: platos consumidos, seña descontada y código para pagar con QR | PostgreSQL | 3006 | 🚧 Cuenta, cobro con QR y pantallas (falta llevarlo a producción) |
+| `tabs-service` | La cuenta de cada mesa: platos consumidos, seña descontada y código para pagar con QR | PostgreSQL | 3006 | ✅ Cuenta de la mesa |
 | `web-bff` | Entrada única del frontend, agrega datos | — | 3000 | ✅ Fase 4 |
 | `web` (`apps/web`) | Frontend React: buscar, reservar, pagar la seña | — | 5173 | ✅ Fase 7 |
 | `redis` | Caché de lecturas de `restaurants-service` | — | 6379 | ✅ Fase 8 |
