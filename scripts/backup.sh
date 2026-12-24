@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Backup de las 5 bases. En el servidor lo corre cron todas las noches (ver docs/OPERACION.md); a mano: scripts/backup.sh
+# Backup de las 6 bases. En el servidor lo corre cron todas las noches (ver docs/OPERACION.md); a mano: scripts/backup.sh
 # Deja una carpeta por corrida en ~/backups (fecha y hora en UTC) y borra las de más de 14 días.
 #
 # Lo que no se respalda, a propósito:
@@ -27,7 +27,7 @@ mkdir -p "$tmp"
 
 # Las comillas simples hacen que $POSTGRES_USER y compañía se lean adentro del contenedor, que ya los tiene:
 # así el script no necesita leer las contraseñas del .env. -T porque cron no tiene terminal.
-for base in auth reservations payments; do
+for base in auth reservations payments tabs; do
   docker compose exec -T "postgres-$base" sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists' \
     | gzip > "$tmp/$base.sql.gz"
 done

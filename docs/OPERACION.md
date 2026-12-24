@@ -67,6 +67,8 @@ docker compose ps            # esperar a que vuelvan a (healthy)
 docker image prune -f        # borra las imágenes viejas que quedaron sin etiqueta
 ```
 
+Si el PR suma una variable obligatoria al `.env.prod.example` (por ejemplo, la contraseña de una base nueva), hay que agregarla al `.env` del servidor **antes** del `up`. Si falta, compose no arranca nada y el error dice cuál es.
+
 `up -d caddy` levanta Caddy y todo de lo que depende, o sea la app entera menos Loki, Alloy y Grafana. Un contenedor cuya imagen y configuración no cambiaron no se toca.
 Las migraciones de la base corren solas cuando arranca cada servicio.
 Hay unos segundos de corte mientras se recrea cada servicio: para este proyecto es aceptable, y evitarlo requiere más de un servidor.
@@ -176,7 +178,7 @@ Tiene que terminar con `reseteo ok`.
 `scripts/demo-reset.mjs` usa la API del BFF, igual que el front, y no toca las bases:
 
 - **Cliente:** cancela sus reservas por venir. Así libera las mesas y no llega al tope de reservas sin pagar.
-- **Dueño:** deja solo el restaurante modelo, con sus datos, mesas, horarios y carta originales. Los demás los borra. El modelo se corrige en el lugar y no se borra y se vuelve a crear, así conserva su historial de reservas.
+- **Dueño:** deja solo el restaurante modelo, con sus datos, mesas, horarios y carta originales. Los demás los borra. El modelo se corrige en el lugar y no se borra y se vuelve a crear, así conserva su historial de reservas. Antes anula las cuentas de mesa que quedaron abiertas o esperando el pago, así el próximo visitante encuentra todas las mesas libres.
 - **Agenda de ejemplo:** para que el panel del dueño no esté vacío, cuatro clientes ficticios (`demo-ejemplo-1@example.com` a `demo-ejemplo-4@example.com`) tienen reservado el restaurante modelo para hoy y los 6 días siguientes: unas 7 reservas por día, casi todas pagadas y una con el pago rechazado. Cada noche se agrega el día que entra en la ventana, y las de los 3 días anteriores que siguen confirmadas se marcan como «asistió», salvo una por día que queda como «no vino». Así, entrando como dueño a la tarde, las reservas del mediodía ya se pueden marcar. El plan de cada día sale de la fecha: repetir el script no duplica nada. Si un visitante ocupó la mesa de un horario, ese horario se saltea.
 - **Campanita:** cada reserva confirmada le genera un aviso al dueño. El script marca como leídos los avisos de las dos cuentas de demo **antes** de crear las reservas de la noche. Así, a la mañana, el dueño ve sin leer solo las reservas nuevas, y el cliente arranca en 0.
 
@@ -200,7 +202,7 @@ Las bases son contenedores con sus datos en volúmenes de Docker en el disco del
 
 ### Automáticos
 
-`scripts/backup.sh` hace un dump de las 5 bases (3 Postgres con `pg_dump`, 2 Mongo con `mongodump`) en `~/backups/<fecha>_<hora>/` y borra los de más de 14 días.
+`scripts/backup.sh` hace un dump de las 6 bases (4 Postgres con `pg_dump`, 2 Mongo con `mongodump`) en `~/backups/<fecha>_<hora>/` y borra los de más de 14 días.
 Un dump es una copia lógica (el SQL o los documentos), consistente aunque la app esté recibiendo pedidos. No sirve copiar la carpeta de datos con la base andando.
 
 Para programarlo, una vez:
@@ -240,7 +242,7 @@ La carpeta `backups-restoapp/` está en el `.gitignore`: los dumps tienen datos 
 Probar la restauración cada tanto es la única forma de saber que el backup sirve. Antes de restaurar una base, frenar el servicio que la usa para que no escriba en el medio. Con `b=~/backups/<fecha>_<hora>`:
 
 ```bash
-# Postgres (lo mismo para reservations y payments): el dump borra y vuelve a crear cada tabla
+# Postgres (lo mismo para reservations, payments y tabs): el dump borra y vuelve a crear cada tabla
 docker compose stop auth-service
 gunzip -c $b/auth.sql.gz | docker compose exec -T postgres-auth sh -c 'psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > /dev/null
 docker compose up -d caddy
