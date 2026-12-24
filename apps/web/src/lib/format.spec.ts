@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allergenLabel, dateInputValue, formatDay, formatMoney, formatTime, newIdempotencyKey, remaining } from './format';
+import { allergenLabel, dateInputValue, failureReasonLabel, formatDay, formatMoney, formatTime, newIdempotencyKey, remaining } from './format';
 
 describe('format', () => {
   it('formatMoney muestra los centavos solo cuando existen (no redondea un precio con centavos)', () => {
@@ -39,5 +39,11 @@ describe('format', () => {
     const a = newIdempotencyKey();
     expect(a).not.toBe(newIdempotencyKey());
     expect(a).toMatch(/^[A-Za-z0-9._:-]{8,100}$/);
+  });
+
+  it('failureReasonLabel traduce los códigos de rechazo de la pasarela y deja pasar uno desconocido', () => {
+    expect(failureReasonLabel('card_declined')).toBe('El banco rechazó la tarjeta.');
+    expect(failureReasonLabel('insufficient_funds')).toBe('La tarjeta no tiene fondos suficientes.');
+    expect(failureReasonLabel('otro_motivo')).toBe('otro_motivo');
   });
 });

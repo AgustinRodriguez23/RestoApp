@@ -43,6 +43,17 @@ export function newIdempotencyKey(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** Los motivos de rechazo de la pasarela vienen como códigos: se traducen para quien paga. Uno desconocido se muestra tal cual. */
+const FAILURE_REASONS: Record<string, string> = {
+  card_declined: 'El banco rechazó la tarjeta.',
+  insufficient_funds: 'La tarjeta no tiene fondos suficientes.',
+  invalid_token: 'Los datos del medio de pago no son válidos.',
+};
+
+export function failureReasonLabel(reason: string): string {
+  return FAILURE_REASONS[reason] ?? reason;
+}
+
 const ALLERGENS: Record<string, string> = {
   GLUTEN: 'gluten',
   CRUSTACEANS: 'crustáceos',

@@ -213,3 +213,69 @@ export interface OwnerRequestInput {
   phone: string;
   message?: string;
 }
+
+/** Cuenta de una mesa: OPEN (cargando platos) → CLOSED (esperando el pago del QR) → PAID. CANCELLED la anula el dueño. */
+export type TabStatus = 'OPEN' | 'CLOSED' | 'PAID' | 'CANCELLED';
+
+export interface TabItem {
+  id: string;
+  menuItemId: string;
+  name: string;
+  variantName: string | null;
+  /** El precio de la carta en el momento de cargarlo (si después cambia la carta, la cuenta no cambia). */
+  unitPriceCents: number;
+  quantity: number;
+}
+
+/** Una cuenta vista por el dueño. */
+export interface Tab {
+  id: string;
+  restaurantId: string;
+  restaurantName: string;
+  tableNumber: number;
+  reservationId: string | null;
+  customerName: string | null;
+  status: TabStatus;
+  currency: string;
+  items: TabItem[];
+  totalCents: number;
+  depositCents: number;
+  /** Lo que falta pagar: total − seña, nunca menos de 0. */
+  amountDueCents: number;
+  /** El código del QR (solo desde que se cierra). */
+  payToken: string | null;
+  openedAt: string;
+  closedAt: string | null;
+  paidAt: string | null;
+}
+
+/** Lo que ve quien escanea el QR: el detalle y el total, nada del dueño ni del cliente. */
+export interface PublicTab {
+  restaurantName: string;
+  tableNumber: number;
+  status: TabStatus;
+  currency: string;
+  items: Pick<TabItem, 'name' | 'variantName' | 'unitPriceCents' | 'quantity'>[];
+  totalCents: number;
+  depositCents: number;
+  amountDueCents: number;
+}
+
+/** El cobro de una cuenta. Un rechazo la deja en PENDING con el motivo: se puede volver a intentar. */
+export type TabPaymentStatus = 'PENDING' | 'PROCESSING' | 'SUCCEEDED' | 'CANCELLED' | 'REFUNDED';
+
+export interface TabPayment {
+  status: TabPaymentStatus;
+  amountCents: number;
+  currency: string;
+  failureReason: string | null;
+  paidAt: string | null;
+  refundedAt: string | null;
+}
+
+/** GET /tabs/:code: la cuenta y su cobro juntos. payment es null mientras el cobro se prepara (o si no hay nada que cobrar). */
+export interface PublicTabPage {
+  tab: PublicTab;
+  payment: TabPayment | null;
+  warnings: Warning[];
+}
