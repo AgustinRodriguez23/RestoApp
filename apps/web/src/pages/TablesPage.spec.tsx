@@ -58,11 +58,11 @@ const TABS = `GET /owner/restaurants/${RID}/tabs`;
 const RESERVATIONS = `GET /owner/restaurants/${RID}/reservations`;
 
 /** El panel de mesas con una lista de cuentas que las acciones modifican, como lo haría el servidor. */
-function setup(initial: Tab[], reservations: OwnerReservation[] = []) {
+function setup(initial: Tab[], reservations: OwnerReservation[] = [], paid: Tab[] = []) {
   let tabs = initial;
   const server = mockApi({
     'GET /owner/restaurants': { body: [restaurant] },
-    [TABS]: () => ({ body: tabs }),
+    [TABS]: (call) => ({ body: call.query.status === 'PAID' ? paid : tabs }),
     [RESERVATIONS]: (call) => ({ body: page(reservations.filter((r) => r.status === call.query.status)) }),
     [`GET /owner/restaurants/${RID}/menu`]: { body: menu },
     [`POST /owner/restaurants/${RID}/tabs`]: (call) => {
@@ -112,7 +112,7 @@ describe('TablesPage (mesas y cuentas del dueño)', () => {
     renderApp('/panel/mesas');
 
     await user.click(await screen.findByRole('button', { name: /Mesa 3/ }));
-    await user.click(await screen.findByRole('button', { name: /Abrir con la reserva de Ana Pérez \(seña \$\s8\.000\)/ }));
+    await user.click(await screen.findByRole('button', { name: /Abrir con la reserva de las \d\d:\d\d Ana Pérez · seña \$\s8\.000/ }));
 
     expect(await screen.findByText('Cuenta de la mesa 3 abierta')).toBeInTheDocument();
     expect(server.callsTo('POST', `/owner/restaurants/${RID}/tabs`)[0]?.body).toEqual({ reservationId: '3f2b1c5e-8a41-4c0e-9d3a-7a1f2b6c9d10' });
@@ -121,9 +121,26 @@ describe('TablesPage (mesas y cuentas del dueño)', () => {
 
     // La mesa 1 también tiene una reserva hoy, pero puede sentarse otra gente: se abre igual, sin reserva
     await user.click(screen.getByRole('button', { name: /Mesa 1/ }));
-    expect(await screen.findByRole('button', { name: /Abrir con la reserva de Otra mesa/ })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Abrir con la reserva de las .* Otra mesa/ })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Abrir cuenta sin reserva' }));
     await waitFor(() => expect(server.callsTo('POST', `/owner/restaurants/${RID}/tabs`)[1]?.body).toEqual({ tableNumber: 1 }));
+  });
+
+  it('con varias reservas en la mesa, cada botón dice la hora y van en orden; la que ya pagó su cuenta no se ofrece', async () => {
+    const lunch = reservation({ id: 'almuerzo', customerName: 'Diego Sosa', status: 'COMPLETED', startsAt: '2026-12-24T15:30:00.000Z' });
+    const dinner = reservation({ id: 'cena', customerName: 'Diego Sosa', startsAt: '2026-12-25T00:30:00.000Z' });
+    const early = reservation({ id: 'temprano', customerName: 'Lucía Fernández', startsAt: '2026-12-24T23:00:00.000Z' });
+    // La del almuerzo ya pagó: por eso está COMPLETED ("asistió"), y no tiene que aparecer
+    setup([], [dinner, lunch, early], [tab({ id: 'pagada', tableNumber: 3, reservationId: 'almuerzo', status: 'PAID' })]);
+    const user = userEvent.setup();
+    renderApp('/panel/mesas');
+
+    await user.click(await screen.findByRole('button', { name: /Mesa 3/ }));
+
+    await screen.findByRole('button', { name: /Abrir con la reserva de las 21:30 Diego Sosa/ });
+    const offered = screen.getAllByRole('button', { name: /Abrir con la reserva/ }).map((button) => button.textContent);
+    expect(offered).toEqual([expect.stringContaining('20:00 Lucía Fernández'), expect.stringContaining('21:30 Diego Sosa')]);
+    expect(screen.queryByText(/12:30/)).not.toBeInTheDocument();
   });
 
   it('cargar un plato con variante y cantidad, quitarlo, y cerrar la cuenta muestra el QR con el link de pago', async () => {

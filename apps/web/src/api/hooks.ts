@@ -389,6 +389,17 @@ export function useOwnerTabs(restaurantId: string) {
   });
 }
 
+/** Las últimas cuentas pagas: para no ofrecer de nuevo una reserva que ya tuvo su cuenta. */
+export function useOwnerPaidTabs(restaurantId: string) {
+  return useQuery({
+    queryKey: ['owner', 'tabs', restaurantId, 'PAID'] as const,
+    queryFn: ({ signal }) => api.get<Tab[]>(`/owner/restaurants/${restaurantId}/tabs`, { status: 'PAID', limit: 100 }, signal),
+    enabled: restaurantId !== '',
+    // Una mesa se libera justo cuando su cuenta se paga: al abrir la mesa libre, la lista tiene que estar al día
+    staleTime: 0,
+  });
+}
+
 /** Toda acción sobre una cuenta devuelve la cuenta actualizada: se refresca la lista de las mesas. */
 function useTabMutation<TInput>(mutationFn: (input: TInput) => Promise<unknown>) {
   const queryClient = useQueryClient();
