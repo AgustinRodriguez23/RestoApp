@@ -216,7 +216,7 @@ describe('TabsService', () => {
       await service.close(owner, TAB_ID);
 
       expect(manager.update.mock.calls[0][2]).toMatchObject({ status: TabStatus.PAID, totalCents: 500_000, amountDueCents: 0, paidAt: expect.any(Date) });
-      expect(outbox.enqueue).toHaveBeenCalledWith(manager, 'tab.paid', expect.objectContaining({ amountPaidCents: 0 }));
+      expect(outbox.enqueue).toHaveBeenCalledWith(manager, 'tab.paid', expect.objectContaining({ amountPaidCents: 0, reservationId: null }));
     });
 
     it('vacía no se cierra (400); ya cerrada, 409', async () => {
@@ -231,13 +231,15 @@ describe('TabsService', () => {
     const paid = { tabPaymentId: 'tp-1', tabId: TAB_ID, amountCents: 2_100_000, currency: 'ARS' };
     const markPaid = () => service.markPaid(manager as never, paid);
 
-    it('una cuenta CLOSED queda PAID y publica tab.paid con lo cobrado', async () => {
-      manager.findOne.mockResolvedValue(tab({ status: TabStatus.CLOSED, totalCents: 2_900_000, depositCents: 800_000, amountDueCents: 2_100_000 }));
+    it('una cuenta CLOSED queda PAID y publica tab.paid con lo cobrado y la reserva', async () => {
+      manager.findOne.mockResolvedValue(
+        tab({ status: TabStatus.CLOSED, reservationId: RES_ID, totalCents: 2_900_000, depositCents: 800_000, amountDueCents: 2_100_000 }),
+      );
 
       await markPaid();
 
       expect(manager.update).toHaveBeenCalledWith(Tab, { id: TAB_ID }, { status: TabStatus.PAID, paidAt: expect.any(Date) });
-      expect(outbox.enqueue).toHaveBeenCalledWith(manager, 'tab.paid', expect.objectContaining({ tableNumber: 4, totalCents: 2_900_000, depositCents: 800_000, amountPaidCents: 2_100_000 }));
+      expect(outbox.enqueue).toHaveBeenCalledWith(manager, 'tab.paid', expect.objectContaining({ tableNumber: 4, reservationId: RES_ID, totalCents: 2_900_000, depositCents: 800_000, amountPaidCents: 2_100_000 }));
     });
 
     it.each([TabStatus.PAID, TabStatus.CANCELLED])('una cuenta %s no cambia ni publica nada', async (status) => {

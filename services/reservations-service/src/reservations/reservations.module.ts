@@ -9,6 +9,7 @@ import { BookingPolicy } from './booking-policy';
 import { DepositPolicy } from './deposit-policy';
 import { PaymentEventsConsumer } from './payment-events.consumer';
 import { ReservationExpirationService } from './reservation-expiration.service';
+import { TabEventsConsumer } from './tab-events.consumer';
 import { Reservation } from './entities/reservation.entity';
 import { ReservationsController } from './reservations.controller';
 import { ReservationsService } from './reservations.service';
@@ -22,6 +23,7 @@ import { ReservationsService } from './reservations.service';
     BookingPolicy,
     DepositPolicy,
     PaymentEventsConsumer,
+    TabEventsConsumer,
     ReservationExpirationService,
   ],
 })

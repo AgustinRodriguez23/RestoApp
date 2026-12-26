@@ -4,6 +4,7 @@
  *  tabs ──tab.closed──────────────▶ payments      crea el cobro de lo que falta pagar
  *  payments ──tab-payment.succeeded─▶ tabs        la cuenta queda paga
  *  tabs ──tab.paid────────────────▶ notifications aviso al dueño: "la mesa 4 pagó"
+ *                                 ▶ reservations  si era de una reserva, la marca como "asistió"
  *  tabs ──tab.cancelled───────────▶ payments      anula el cobro (o lo devuelve, si alguien pagó justo antes)
  */
 export const TabEvents = {
@@ -19,6 +20,8 @@ interface TabEventBase {
   ownerId: string;
   tableNumber: number;
   currency: string;
+  /** La reserva con la que se abrió, o null si fue sin reserva. Agregado después: un consumidor puede recibirlo vacío. */
+  reservationId: string | null;
 }
 
 /** Se cerró con algo por pagar: payments-service crea el cobro por `amountDueCents`. */

@@ -350,6 +350,7 @@ export class TabsService {
       ownerId: tab.ownerId,
       tableNumber: tab.tableNumber,
       currency: tab.currency,
+      reservationId: tab.reservationId,
     };
   }
 

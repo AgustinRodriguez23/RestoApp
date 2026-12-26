@@ -21,6 +21,7 @@ import { RestaurantInfo, RestaurantsClient } from '../restaurants-client/restaur
 import { Role } from '../security/role.enum';
 import { PaymentEventsConsumer } from './payment-events.consumer';
 import { ReservationExpirationService } from './reservation-expiration.service';
+import { TabEventsConsumer } from './tab-events.consumer';
 
 const RABBIT_URL = process.env.RABBITMQ_TEST_URL ?? 'amqp://guest:guest@localhost:5672';
 const RID = '64b7f0c2a1b2c3d4e5f60718';
@@ -55,6 +56,7 @@ describe('reservations-service: seña y saga (integración con PostgreSQL y Rabb
   let jwt: JwtService;
   let expiration: ReservationExpirationService;
   let consumer: PaymentEventsConsumer;
+  let tabConsumer: TabEventsConsumer;
   let probe: amqp.ChannelModel;
   let channel: amqp.Channel;
 
@@ -134,16 +136,18 @@ describe('reservations-service: seña y saga (integración con PostgreSQL y Rabb
     jwt = moduleRef.get(JwtService);
     expiration = moduleRef.get(ReservationExpirationService);
     consumer = moduleRef.get(PaymentEventsConsumer);
+    tabConsumer = moduleRef.get(TabEventsConsumer);
 
     probe = await amqp.connect(RABBIT_URL);
     channel = await probe.createChannel();
     await channel.assertExchange(EVENTS_EXCHANGE, 'topic', { durable: true });
-    // Hasta que el consumidor no enlazó su cola, un evento publicado se perdería
+    // Hasta que los consumidores no enlazaron sus colas, un evento publicado se perdería
     await waitFor(async () => {
       const ch = await probe.createChannel();
       ch.on('error', () => undefined);
       try {
         await ch.checkQueue(consumer.queueName);
+        await ch.checkQueue(tabConsumer.queueName);
         return true;
       } catch {
         return false;
@@ -159,7 +163,8 @@ describe('reservations-service: seña y saga (integración con PostgreSQL y Rabb
     if (probe) {
       const cleaner = await probe.createChannel();
       cleaner.on('error', () => undefined);
-      for (const q of [consumer.queueName, retryQueueOf(consumer.queueName), deadLetterQueueOf(consumer.queueName)]) {
+      const queues = [consumer.queueName, tabConsumer.queueName];
+      for (const q of queues.flatMap((name) => [name, retryQueueOf(name), deadLetterQueueOf(name)])) {
         await cleaner.deleteQueue(q).catch(() => undefined);
       }
       await probe.close();
@@ -331,6 +336,18 @@ describe('reservations-service: seña y saga (integración con PostgreSQL y Rabb
 
       const dead = await waitFor(async () => (await channel.get(deadLetterQueueOf(consumer.queueName), { noAck: true })) || undefined);
       expect(String(dead.properties.headers?.['x-error'])).toContain('no existe');
+    });
+  });
+
+  describe('cuenta de la mesa pagada (tab.paid)', () => {
+    it('marca la reserva como asistió, aunque todavía no haya empezado: si pagó la cuenta, estuvo', async () => {
+      const { body } = await book('c1');
+      sendPayment('payment.succeeded', body.id);
+      await waitFor(async () => (await status(body.id)) === 'CONFIRMED');
+
+      sendRaw('tab.paid', createEnvelope('tab.paid', { tabId: 'tab-1', tableNumber: 1, reservationId: body.id }));
+
+      await waitFor(async () => (await status(body.id)) === 'COMPLETED');
     });
   });
 
