@@ -1,10 +1,21 @@
 import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAddTabItem, useCancelTab, useCloseTab, useMyRestaurants, useOpenTab, useOwnerMenu, useOwnerReservations, useOwnerTabs, useRemoveTabItem } from '../api/hooks';
+import {
+  useAddTabItem,
+  useCancelTab,
+  useCloseTab,
+  useMyRestaurants,
+  useOpenTab,
+  useOwnerMenu,
+  useOwnerPaidTabs,
+  useOwnerReservations,
+  useOwnerTabs,
+  useRemoveTabItem,
+} from '../api/hooks';
 import type { MenuItem, Restaurant, Tab } from '../api/types';
 import { Button, EmptyState, ErrorNotice, Field, inputClass, Spinner, Stepper } from '../components/ui';
-import { dateInputValue, formatMoney } from '../lib/format';
+import { dateInputValue, formatMoney, formatTime } from '../lib/format';
 import { useAppDispatch } from '../store';
 import { toastActions } from '../store/toastSlice';
 
@@ -34,14 +45,23 @@ function Totals({ tab }: { tab: Tab }) {
   );
 }
 
-/** Mesa libre: se abre sin reserva o con una de las reservas de hoy en esa mesa (su seña se descuenta al cerrar). */
+/**
+ * Mesa libre: se abre sin reserva o con una de las reservas de hoy en esa mesa (su seña se descuenta al cerrar).
+ * Una mesa puede tener varias en el día (mediodía y noche), así que cada botón dice la hora.
+ * Se ofrecen también las ya marcadas como "asistió" (el dueño puede marcarla antes de abrir la cuenta), salvo las
+ * que ya tuvieron su cuenta: al pagarla, la reserva pasa sola a "asistió".
+ */
 function OpenTable({ restaurantId, tableNumber }: { restaurantId: string; tableNumber: number }) {
   const dispatch = useAppDispatch();
   const open = useOpenTab(restaurantId);
   const today = dateInputValue();
   const confirmed = useOwnerReservations({ restaurantId, date: today, status: 'CONFIRMED', page: 1 });
   const completed = useOwnerReservations({ restaurantId, date: today, status: 'COMPLETED', page: 1 });
-  const reservations = [...(confirmed.data?.data ?? []), ...(completed.data?.data ?? [])].filter((r) => r.tableNumber === tableNumber);
+  const paid = useOwnerPaidTabs(restaurantId);
+  const used = new Set(paid.data?.map((tab) => tab.reservationId));
+  const reservations = [...(confirmed.data?.data ?? []), ...(completed.data?.data ?? [])]
+    .filter((r) => r.tableNumber === tableNumber && !used.has(r.id))
+    .sort((a, b) => a.startsAt.localeCompare(b.startsAt));
   const opened = () => dispatch(toastActions.push('success', `Cuenta de la mesa ${tableNumber} abierta`));
 
   return (
@@ -49,9 +69,13 @@ function OpenTable({ restaurantId, tableNumber }: { restaurantId: string; tableN
       <p className="text-sm text-muted">La mesa está libre. Abrí la cuenta para empezar a cargar lo que piden.</p>
       {open.error && <ErrorNotice error={open.error} title="No pudimos abrir la cuenta" />}
       {reservations.map((r) => (
-        <Button key={r.id} busy={open.isPending} onClick={() => open.mutate({ reservationId: r.id }, { onSuccess: opened })}>
-          Abrir con la reserva de {r.customerName ?? 'el cliente'}
-          {r.depositCents > 0 && ` (seña ${formatMoney(r.depositCents)})`}
+        // En dos renglones a propósito: en un celular el texto no entra en uno, y así la hora queda arriba, a la vista
+        <Button key={r.id} className="flex-col gap-0 py-2" busy={open.isPending} onClick={() => open.mutate({ reservationId: r.id }, { onSuccess: opened })}>
+          <span>Abrir con la reserva de las {formatTime(r.startsAt)}</span>{' '}
+          <span className="text-xs font-medium opacity-90">
+            {r.customerName ?? 'Cliente'}
+            {r.depositCents > 0 && ` · seña ${formatMoney(r.depositCents)}`}
+          </span>
         </Button>
       ))}
       <Button variant={reservations.length > 0 ? 'secondary' : 'primary'} busy={open.isPending} onClick={() => open.mutate({ tableNumber }, { onSuccess: opened })}>

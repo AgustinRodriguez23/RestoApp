@@ -796,7 +796,7 @@ OPEN ──cerrar──▶ CLOSED ──pago aprobado──▶ PAID        (si l
 - **La seña sale de reservations-service**, preguntándole por la reserva con el token del dueño. reservations-service ya sabe que el dueño puede ver las reservas de su local, así que la regla no se duplica. Solo se abre si la seña está paga (reserva confirmada o «asistió»).
 - **El dueño se copia en la cuenta al abrirla**, así cada operación posterior se autoriza sin consultar a restaurants-service.
 - **El QR lleva un código de 24 bytes al azar**, imposible de adivinar: es la llave de la página pública, que no muestra datos del dueño ni del cliente. Una cuenta anulada ya no se encuentra con ese código.
-- **El cierre publica un evento** en la misma transacción (outbox): `tab.closed` con lo que falta pagar, o `tab.paid` si la seña cubría todo. El cobro (payments-service) y el aviso al dueño los escuchan.
+- **El cierre publica un evento** en la misma transacción (outbox): `tab.closed` con lo que falta pagar, o `tab.paid` si la seña cubría todo. El cobro (payments-service) y el aviso al dueño los escuchan. Los eventos llevan `reservationId` (null si se abrió sin reserva).
 
 ### El cobro con el QR (payments-service)
 
@@ -804,6 +804,7 @@ OPEN ──cerrar──▶ CLOSED ──pago aprobado──▶ PAID        (si l
 tabs ──tab.closed {payToken, amountDueCents}──▶ payments: crea el cobro PENDING
 quien escanea ──POST /tab-payments/:payToken/pay──▶ payments ──pasarela──▶ SUCCEEDED
 payments ──tab-payment.succeeded──▶ tabs: la cuenta queda PAID ──tab.paid──▶ notifications: «La mesa 4 pagó»
+                                                                           └──▶ reservations: si era de una reserva, «asistió»
 tabs ──tab.cancelled──▶ payments: anula el cobro, o lo devuelve si alguien pagó justo antes
 ```
 
@@ -826,6 +827,13 @@ tabs ──tab.cancelled──▶ payments: anula el cobro, o lo devuelve si alg
 - **Panel → Mesas y cuentas** (`/panel/mesas`). Cada mesa del restaurante dice si está libre, abierta (con el total) o esperando el pago. Una mesa libre se abre sin reserva o con una de las reservas de hoy en esa mesa, para descontar la seña. Al cerrar aparece el **QR** (`qrcode.react`, sin dependencias) con un link a la página de pago, cómodo para probar la demo desde la misma compu. Mientras alguna cuenta espera el pago, la lista se refresca cada 5 s y la mesa se libera sola cuando pagan.
 - **Página pública `/pagar/:codigo`**, fuera del login. Muestra el detalle con la seña descontada y los medios de prueba de la pasarela. Consulta cada 2 s solo mientras el resultado puede cambiar sin que nadie toque nada (el cobro todavía no existe, la pasarela procesa, o el pago se aprobó y la cuenta todavía no se marcó paga).
 - **La clave de idempotencia se renueva después de un rechazo.** Mientras no cambie el medio de pago se reusa (reintentar tras un corte no cobra dos veces), pero un rechazo termina ese intento: con la misma clave el servidor devolvería el rechazo guardado en vez de volver a probar.
+
+### «Asistió» se marca solo al pagar la cuenta
+
+- **Al pagar y no al abrir.** Abrir la cuenta ya dice que el cliente llegó, pero si el dueño la abre con la reserva equivocada y la anula, la reserva quedaría como «asistió», y `COMPLETED` no tiene vuelta atrás. Pagada, no hay duda. El costo es que el panel lo muestra recién al final de la comida.
+- **Reusa `tab.paid`**, al que se le sumó `reservationId` (cambio aditivo: notifications y payments lo ignoran). reservations-service lo escucha en una **cola propia** (`reservations-service.tabs`) y no en la de los pagos de la seña: cada cola tiene sus reintentos y su DLQ, y un problema con las cuentas no frena la confirmación de las reservas.
+- **Solo pasa de `CONFIRMED` a `COMPLETED`**, con un UPDATE condicional. Si ya estaba marcada (a mano, o es un evento repetido), o el dueño la marcó «no vino» o la canceló, se respeta lo que hay. A diferencia de marcarla a mano, no exige que la reserva haya empezado: si pagó la cuenta, estuvo.
+- **La pantalla de mesas no vuelve a ofrecer una reserva que ya tuvo su cuenta.** Sigue mostrando las marcadas como «asistió» (el dueño puede marcarla antes de abrir la cuenta, y la seña se tiene que descontar igual), pero filtra las que aparecen en las últimas cuentas pagas. Como una mesa puede tener dos reservas en el día, cada botón dice la hora.
 
 ## Notificaciones (`notifications-service`)
 

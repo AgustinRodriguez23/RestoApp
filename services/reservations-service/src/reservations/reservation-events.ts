@@ -9,6 +9,7 @@
  *  reservations ──reservation.cancelled────────▶ payments   (anula el cobro o devuelve la seña si refundable)
  *  reservations ──reservation.refund_requested─▶ payments   (pagó tarde: la reserva ya no existe, se devuelve)
  *  payments     ──payment.refunded─────────────▶ notifications (aviso "Te devolvimos la seña")
+ *  tabs         ──tab.paid─────────────────────▶ reservations (la cuenta de la mesa se pagó: CONFIRMED → COMPLETED)
  */
 export const ReservationEvents = {
   CREATED: 'reservation.created',
@@ -22,6 +23,11 @@ export const PaymentEvents = {
   SUCCEEDED: 'payment.succeeded',
   FAILED: 'payment.failed',
   REFUNDED: 'payment.refunded',
+} as const;
+
+/** Lo publica tabs-service (contrato duplicado a propósito, como el resto). */
+export const TabEvents = {
+  PAID: 'tab.paid',
 } as const;
 
 export interface ReservationCreatedData {
@@ -104,4 +110,11 @@ export interface PaymentFailedData {
   paymentId: string;
   reservationId: string;
   reason: string;
+}
+
+/** Solo lo que usa reservations; el evento trae más (totales, mesa, restaurante). */
+export interface TabPaidData {
+  tabId: string;
+  /** null si la cuenta se abrió sin reserva. Falta en los eventos anteriores a que tabs-service lo mandara. */
+  reservationId?: string | null;
 }

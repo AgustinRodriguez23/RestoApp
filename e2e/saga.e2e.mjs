@@ -676,11 +676,14 @@ async function main() {
     await addDish(withReservation.body.id, 1);
     const closedWithDeposit = await closeTab(withReservation.body.id);
     check('al cerrar se descuenta la seña', closedWithDeposit.amountDueCents === 1_250_000 - booked.depositCents, JSON.stringify(closedWithDeposit));
+    check('abrir y cerrar la cuenta no marca la asistencia: la reserva sigue confirmada', (await reservation(booked.id)).status === 'CONFIRMED');
     await waitPublic('el cobro de la cuenta con seña', closedWithDeposit.payToken, (body) => body.payment !== null);
     const slow = await payTab(closedWithDeposit.payToken, 'tok_slow');
     check('con la pasarela lenta responde 202 PROCESSING', slow.status === 202 && slow.body.status === 'PROCESSING', `${slow.status} ${JSON.stringify(slow.body)}`);
     await waitPublic('la cuenta paga por webhook', closedWithDeposit.payToken, (body) => body.tab.status === 'PAID', 30_000);
     check('el webhook confirma el pago y la cuenta queda PAID', true);
+    await waitStatus(booked.id, 'COMPLETED');
+    check('al pagar la cuenta, la reserva queda sola como "asistió" (evento tab.paid), aunque todavía no empezó', true);
 
     // c) Anulada: el QR deja de servir
     const third = (await openTab({ tableNumber: 1 })).body;
