@@ -28,7 +28,7 @@ Por dentro es un sistema de **microservicios** con NestJS que se coordinan por e
 
 - **Gestionar sus locales**: crear, editar y eliminar restaurantes, con sus mesas y horarios.
 - **Armar la carta**: agregar, editar, pausar y quitar platos.
-- **Llevar la cuenta de cada mesa**: abrirla con una reserva del día o para alguien que llegó sin reservar, cargar los platos de la carta y cerrarla. La seña se descuenta sola y aparece un QR para que la mesa pague. Cuando paga, llega el aviso y la mesa queda libre.
+- **Llevar la cuenta de cada mesa**: abrirla con una reserva del día o para alguien que llegó sin reservar, cargar los platos de la carta y cerrarla. La seña se descuenta sola y aparece un QR para que la mesa pague. Cuando paga, llega el aviso, la mesa queda libre y, si era de una reserva, se marca sola como «asistió».
 - **Ver las reservas del local**, con un resumen del día por estado, marcar si el cliente vino o no y cancelar (en ese caso la seña se devuelve siempre).
 - **Enterarse al instante** en la campanita cuando entra una reserva nueva o un cliente cancela una que estaba confirmada.
 
@@ -91,7 +91,7 @@ Ningún servicio llama a otro para esto: si `payments-service` se cae un rato, l
 1. El dueño abre la cuenta y carga los platos. `tabs-service` copia el nombre y el precio de la carta en ese momento: si después cambia el precio, la cuenta no cambia.
 2. Al cerrarla se descuenta la seña de la reserva y se genera un código al azar, que es lo que lleva el QR. En la misma transacción queda anotado `tab.closed`, y con ese evento `payments-service` prepara el cobro.
 3. Quien tenga el QR paga desde el celular, sin iniciar sesión. Como esa página es pública, el BFF le pone un límite de pedidos por IP y por código.
-4. Con el pago aprobado, la cuenta pasa a paga y `tab.paid` le deja el aviso al dueño en la campanita.
+4. Con el pago aprobado, la cuenta pasa a paga y publica `tab.paid`. Con ese evento, `notifications-service` le deja el aviso al dueño en la campanita y, si la cuenta era de una reserva, `reservations-service` la marca como «asistió».
 
 ### Decisiones destacadas
 
@@ -112,7 +112,7 @@ Ningún servicio llama a otro para esto: si `payments-service` se cae un rato, l
 
 ### Calidad y CI/CD
 
-- **En cada pull request** corren lint, los tests unitarios de los 8 paquetes, los de integración contra PostgreSQL, RabbitMQ y Redis reales, el build de las imágenes y una prueba de punta a punta. Esa prueba levanta el sistema completo con Docker y recorre la saga de la seña, la solicitud para ser dueño y la cuenta de la mesa con 148 verificaciones.
+- **En cada pull request** corren lint, los tests unitarios de los 8 paquetes, los de integración contra PostgreSQL, RabbitMQ y Redis reales, el build de las imágenes y una prueba de punta a punta. Esa prueba levanta el sistema completo con Docker y recorre la saga de la seña, la solicitud para ser dueño y la cuenta de la mesa con 150 verificaciones.
 - **Al mergear a `main`** se publican las imágenes en GitHub Container Registry, solo si el CI pasó. El servidor usa esas mismas imágenes.
 - **Dependabot** mantiene las dependencias al día.
 
