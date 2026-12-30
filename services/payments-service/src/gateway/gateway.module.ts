@@ -45,7 +45,6 @@ function createGateway(provider: string, config: ConfigService): PaymentGateway 
         accessToken: requireMercadoPago(config, 'MP_ACCESS_TOKEN'),
         publicKey: requireMercadoPago(config, 'MP_PUBLIC_KEY'),
         webhookSecret: requireMercadoPago(config, 'MP_WEBHOOK_SECRET'),
-        notificationUrl: config.get<string>('MP_NOTIFICATION_URL') || undefined,
       });
     default:
       throw new Error(`PAYMENT_PROVIDERS incluye "${provider}", que no está soportado. Opciones: ${SUPPORTED_PROVIDERS.join(', ')}`);

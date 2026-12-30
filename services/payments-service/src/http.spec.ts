@@ -93,17 +93,22 @@ describe('HTTP (controllers + guards + validación + filtro de errores)', () => 
 
     it('pasa los datos de la tarjeta de Mercado Pago, validados', async () => {
       payments.pay.mockResolvedValue({ status: 200, body: paymentDto(), replayed: false });
-      const card = { paymentMethodId: 'visa', issuerId: '310', installments: 1, payerEmail: 'a@b.com', payerIdentification: { type: 'DNI', number: '123' } };
+      const card = { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 1, payerEmail: 'a@b.com', payerIdentification: { type: 'DNI', number: '123' } };
 
       expect((await pay({ token: 'mp-token', provider: 'mercadopago', card })).status).toBe(200);
       expect(payments.pay).toHaveBeenCalledWith(expect.anything(), PAYMENT_ID, { token: 'mp-token', provider: 'mercadopago', card }, KEY);
     });
 
     it.each([
-      ['sin medio de pago', { installments: 1, payerEmail: 'a@b.com' }],
-      ['cuotas en 0', { paymentMethodId: 'visa', installments: 0, payerEmail: 'a@b.com' }],
-      ['email inválido', { paymentMethodId: 'visa', installments: 1, payerEmail: 'no-es-un-email' }],
-      ['con el importe (no se acepta: sale de nuestra base)', { paymentMethodId: 'visa', installments: 1, payerEmail: 'a@b.com', transaction_amount: 1 }],
+      ['sin medio de pago', { paymentTypeId: 'credit_card', installments: 1, payerEmail: 'a@b.com' }],
+      ['sin tipo de tarjeta', { paymentMethodId: 'visa', installments: 1, payerEmail: 'a@b.com' }],
+      ['tipo de tarjeta desconocido', { paymentMethodId: 'visa', paymentTypeId: 'ticket', installments: 1, payerEmail: 'a@b.com' }],
+      ['cuotas en 0', { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 0, payerEmail: 'a@b.com' }],
+      ['email inválido', { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 1, payerEmail: 'no-es-un-email' }],
+      [
+        'con el importe (no se acepta: sale de nuestra base)',
+        { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 1, payerEmail: 'a@b.com', transaction_amount: 1 },
+      ],
     ])('datos de tarjeta inválidos (%s): 400', async (_, card) => {
       expect((await pay({ token: 'mp-token', provider: 'mercadopago', card })).status).toBe(400);
       expect(payments.pay).not.toHaveBeenCalled();

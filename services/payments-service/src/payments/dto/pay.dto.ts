@@ -1,6 +1,9 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsEmail, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+import { IsEmail, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
+
+/** Los tipos de tarjeta que entrega el formulario de Mercado Pago (additionalData.paymentTypeId). */
+export const CARD_PAYMENT_TYPES = ['credit_card', 'debit_card', 'prepaid_card'] as const;
 
 export class PayerIdentificationDto {
   @ApiProperty({ example: 'DNI' })
@@ -24,11 +27,9 @@ export class CardDetailsDto {
   @MaxLength(50)
   paymentMethodId: string;
 
-  @ApiPropertyOptional({ example: '310', description: 'Banco emisor (issuer_id del formulario)' })
-  @IsOptional()
-  @IsString()
-  @MaxLength(50)
-  issuerId?: string;
+  @ApiProperty({ example: 'credit_card', enum: CARD_PAYMENT_TYPES, description: 'Tipo de tarjeta (additionalData.paymentTypeId del formulario)' })
+  @IsIn(CARD_PAYMENT_TYPES)
+  paymentTypeId: string;
 
   @ApiProperty({ example: 1 })
   @IsInt()

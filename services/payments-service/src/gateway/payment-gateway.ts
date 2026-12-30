@@ -12,12 +12,13 @@
  */
 
 /**
- * Lo que devuelve el formulario de tarjeta de una pasarela real además del token (Mercado Pago: medio de pago, banco,
- * cuotas y email de quien paga). La simulada no lo usa.
+ * Lo que devuelve el formulario de tarjeta de una pasarela real además del token (Mercado Pago: medio de pago, tipo
+ * de tarjeta, cuotas y email de quien paga). La simulada no lo usa.
  */
 export interface CardDetails {
   paymentMethodId: string;
-  issuerId?: string;
+  /** credit_card, debit_card o prepaid_card: la API de Orders lo exige. */
+  paymentTypeId: string;
   installments: number;
   payerEmail: string;
   payerIdentification?: { type: string; number: string };

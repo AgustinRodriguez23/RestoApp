@@ -218,7 +218,6 @@ services:
       MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
       MP_PUBLIC_KEY: ${MP_PUBLIC_KEY:-}
       MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
-      MP_NOTIFICATION_URL: ${MP_NOTIFICATION_URL:-}
 
   notifications-service:
     <<: *app
