@@ -1,7 +1,6 @@
 import {
   BadGatewayException,
   ConflictException,
-  Inject,
   Injectable,
   Logger,
   NotFoundException,
@@ -9,9 +8,11 @@ import {
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, In, Repository } from 'typeorm';
 import { PaymentEvents, PaymentRefundedData, ReservationCreatedData } from '../events/payment-events';
-import { GatewayUnavailableError, PAYMENT_GATEWAY, PaymentGateway } from '../gateway/payment-gateway';
+import { GatewayRegistry } from '../gateway/gateway-registry';
+import { GatewayUnavailableError } from '../gateway/payment-gateway';
 import { OutboxService } from '../messaging/outbox.service';
 import { JwtPayload } from '../security/jwt-payload';
+import { PayDto } from './dto/pay.dto';
 import { PaymentDto, toPaymentDto } from './dto/payment.dto';
 import { Payment } from './entities/payment.entity';
 import { PaymentStatus } from './entities/payment-status.enum';
@@ -24,7 +25,7 @@ export class PaymentsService {
 
   constructor(
     @InjectRepository(Payment) private readonly repo: Repository<Payment>,
-    @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
+    private readonly gateways: GatewayRegistry,
     private readonly outbox: OutboxService,
     private readonly idempotency: IdempotencyService,
   ) {}
@@ -60,8 +61,8 @@ export class PaymentsService {
    * encuentra el pago ya resuelto y recibe 409. La pasarela además recibe una clave estable por pago, así
    * que aunque el proceso se cayera a mitad, el reintento no cobra dos veces.
    */
-  pay(user: JwtPayload, paymentId: string, token: string, idempotencyKey: string) {
-    return this.idempotency.run<PaymentDto>(user.sub, idempotencyKey, { paymentId, token }, async (manager) => {
+  pay(user: JwtPayload, paymentId: string, dto: PayDto, idempotencyKey: string) {
+    return this.idempotency.run<PaymentDto>(user.sub, idempotencyKey, { paymentId, ...dto }, async (manager) => {
       const repo = manager.getRepository(Payment);
       const payment = await repo.findOne({ where: { id: paymentId }, lock: { mode: 'pessimistic_write' } });
       this.ownedOrNotFound(payment, user);
@@ -74,13 +75,14 @@ export class PaymentsService {
         throw new ConflictException('Venció el plazo para pagar esta reserva');
       }
 
+      const gateway = this.gateways.forCharge(dto.provider);
       let charge;
       try {
-        charge = await this.gateway.createCharge({
+        charge = await gateway.createCharge({
           paymentId: locked.id,
           amountCents: locked.amountCents,
           currency: locked.currency,
-          token,
+          token: dto.token,
           idempotencyKey: `pay-${locked.id}`,
         });
       } catch (error) {
@@ -92,7 +94,7 @@ export class PaymentsService {
         throw error;
       }
 
-      locked.provider = this.gateway.name;
+      locked.provider = gateway.name;
       locked.providerChargeId = charge.chargeId;
 
       if (charge.status === 'pending') {
@@ -151,7 +153,8 @@ export class PaymentsService {
     assertTransition(payment.status, PaymentStatus.REFUNDED);
     if (!payment.providerChargeId) throw new Error(`El pago ${payment.id} no tiene cobro en la pasarela para devolver`);
 
-    const { refundId } = await this.gateway.refund({
+    // Con la pasarela que lo cobró, aunque hoy la predeterminada sea otra
+    const { refundId } = await this.gateways.get(payment.provider ?? '').refund({
       chargeId: payment.providerChargeId,
       amountCents: payment.amountCents,
       idempotencyKey: `refund-${payment.id}`,

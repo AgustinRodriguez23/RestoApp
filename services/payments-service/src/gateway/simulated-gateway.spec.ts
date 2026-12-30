@@ -1,5 +1,5 @@
 import { ConfigService } from '@nestjs/config';
-import { createGateway } from './gateway.module';
+import { createGateways } from './gateway.module';
 import { GatewayUnavailableError, InvalidWebhookError } from './payment-gateway';
 import { SimulatedGateway } from './simulated-gateway';
 import { signWebhook, SIGNATURE_HEADER, verifyWebhookSignature } from './webhook-signature';
@@ -113,16 +113,17 @@ describe('SimulatedGateway', () => {
       expect(fetchFn).not.toHaveBeenCalled();
     });
 
-    it('parseWebhook devuelve el evento si la firma es buena y lanza InvalidWebhookError si no', () => {
+    it('parseWebhook devuelve el evento si la firma es buena y lanza InvalidWebhookError si no', async () => {
       const body = JSON.stringify({ eventId: 'evt_1', type: 'charge.succeeded', chargeId: 'ch_1' });
+      const req = (headers: Record<string, string>) => ({ rawBody: Buffer.from(body), headers, query: {} });
 
-      expect(gateway.parseWebhook(Buffer.from(body), { [SIGNATURE_HEADER]: signWebhook(SECRET, body) })).toEqual({
+      await expect(gateway.parseWebhook(req({ [SIGNATURE_HEADER]: signWebhook(SECRET, body) }))).resolves.toEqual({
         eventId: 'evt_1',
         type: 'charge.succeeded',
         chargeId: 'ch_1',
       });
-      expect(() => gateway.parseWebhook(Buffer.from(body), { [SIGNATURE_HEADER]: signWebhook('otro', body) })).toThrow(InvalidWebhookError);
-      expect(() => gateway.parseWebhook(Buffer.from(body), {})).toThrow(InvalidWebhookError);
+      await expect(gateway.parseWebhook(req({ [SIGNATURE_HEADER]: signWebhook('otro', body) }))).rejects.toThrow(InvalidWebhookError);
+      await expect(gateway.parseWebhook(req({}))).rejects.toThrow(InvalidWebhookError);
     });
   });
 
@@ -135,39 +136,39 @@ describe('SimulatedGateway', () => {
   });
 });
 
-describe('createGateway (elección de la pasarela por configuración)', () => {
+describe('createGateways (qué pasarelas se habilitan por configuración)', () => {
   const config = (env: Record<string, string>) => ({ get: (k: string) => env[k], getOrThrow: (k: string) => {
     if (!env[k]) throw new Error(`falta ${k}`);
     return env[k];
   } }) as unknown as ConfigService;
 
-  it('por defecto usa la simulada', () => {
-    expect(createGateway(config({ GATEWAY_WEBHOOK_SECRET: 's' })).name).toBe('simulated');
+  it('por defecto habilita solo la simulada', () => {
+    expect(createGateways(config({ GATEWAY_WEBHOOK_SECRET: 's' })).names).toEqual(['simulated']);
   });
 
-  it('PAYMENT_PROVIDER=simulated también', () => {
-    expect(createGateway(config({ PAYMENT_PROVIDER: 'simulated', GATEWAY_WEBHOOK_SECRET: 's' })).name).toBe('simulated');
+  it('acepta una lista separada por comas, con espacios y repetidos', () => {
+    expect(createGateways(config({ PAYMENT_PROVIDERS: ' simulated , simulated,', GATEWAY_WEBHOOK_SECRET: 's' })).names).toEqual(['simulated']);
   });
 
   it('una pasarela desconocida hace fallar el arranque, listando las opciones', () => {
-    expect(() => createGateway(config({ PAYMENT_PROVIDER: 'mercadopago', GATEWAY_WEBHOOK_SECRET: 's' }))).toThrow(/no está soportado.*simulated/);
+    expect(() => createGateways(config({ PAYMENT_PROVIDERS: 'simulated,stripe', GATEWAY_WEBHOOK_SECRET: 's' }))).toThrow(/"stripe".*no está soportado.*simulated/);
   });
 
   it('en producción la simulada no arranca si no se aceptó a conciencia', () => {
-    expect(() => createGateway(config({ NODE_ENV: 'production', GATEWAY_WEBHOOK_SECRET: 's' }))).toThrow(/ALLOW_SIMULATED_GATEWAY/);
+    expect(() => createGateways(config({ NODE_ENV: 'production', GATEWAY_WEBHOOK_SECRET: 's' }))).toThrow(/ALLOW_SIMULATED_GATEWAY/);
   });
 
   it('en producción la simulada arranca con ALLOW_SIMULATED_GATEWAY=true (demo)', () => {
     const env = { NODE_ENV: 'production', ALLOW_SIMULATED_GATEWAY: 'true', GATEWAY_WEBHOOK_SECRET: 'w'.repeat(32) };
-    expect(createGateway(config(env)).name).toBe('simulated');
+    expect(createGateways(config(env)).names).toEqual(['simulated']);
   });
 
   it('en producción no arranca con el secreto de webhook de ejemplo', () => {
     const env = { NODE_ENV: 'production', ALLOW_SIMULATED_GATEWAY: 'true', GATEWAY_WEBHOOK_SECRET: 'cambiame-secreto-de-webhooks' };
-    expect(() => createGateway(config(env))).toThrow(/GATEWAY_WEBHOOK_SECRET.*valor de ejemplo/);
+    expect(() => createGateways(config(env))).toThrow(/GATEWAY_WEBHOOK_SECRET.*valor de ejemplo/);
   });
 
   it('sin secreto de webhook no arranca (no se acepta un secreto por defecto)', () => {
-    expect(() => createGateway(config({}))).toThrow(/GATEWAY_WEBHOOK_SECRET/);
+    expect(() => createGateways(config({}))).toThrow(/GATEWAY_WEBHOOK_SECRET/);
   });
 });

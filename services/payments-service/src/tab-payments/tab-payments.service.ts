@@ -1,10 +1,12 @@
-import { BadGatewayException, ConflictException, Inject, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadGatewayException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { EntityManager, Repository } from 'typeorm';
 import { TabCancelledData, TabClosedData, TabPaymentEvents, TabPaymentSucceededData } from '../events/tab-events';
-import { GatewayUnavailableError, PAYMENT_GATEWAY, PaymentGateway } from '../gateway/payment-gateway';
+import { GatewayRegistry } from '../gateway/gateway-registry';
+import { GatewayUnavailableError } from '../gateway/payment-gateway';
 import { OutboxService } from '../messaging/outbox.service';
 import { PoisonMessageError } from '../messaging/event-envelope';
+import { PayDto } from '../payments/dto/pay.dto';
 import { IdempotencyService } from '../payments/idempotency.service';
 import { TabPaymentDto, toTabPaymentDto } from './dto/tab-payment.dto';
 import { TabPayment } from './entities/tab-payment.entity';
@@ -24,7 +26,7 @@ export class TabPaymentsService {
 
   constructor(
     @InjectRepository(TabPayment) private readonly repo: Repository<TabPayment>,
-    @Inject(PAYMENT_GATEWAY) private readonly gateway: PaymentGateway,
+    private readonly gateways: GatewayRegistry,
     private readonly outbox: OutboxService,
     private readonly idempotency: IdempotencyService,
   ) {}
@@ -44,8 +46,8 @@ export class TabPaymentsService {
    *
    * No hay usuario: la idempotencia se separa por el código del QR (`tab:<código>`) en vez de por el `sub` del token.
    */
-  pay(payToken: string, token: string, idempotencyKey: string) {
-    return this.idempotency.run<TabPaymentDto>(`tab:${payToken}`, idempotencyKey, { payToken, token }, async (manager) => {
+  pay(payToken: string, dto: PayDto, idempotencyKey: string) {
+    return this.idempotency.run<TabPaymentDto>(`tab:${payToken}`, idempotencyKey, { payToken, ...dto }, async (manager) => {
       const repo = manager.getRepository(TabPayment);
       const payment = await repo.findOne({ where: { payToken }, lock: { mode: 'pessimistic_write' } });
       if (!payment || payment.status === CANCELLED) throw new NotFoundException(NOT_FOUND);
@@ -55,13 +57,14 @@ export class TabPaymentsService {
 
       // Cada intento con su clave: la pasarela repite la respuesta de una clave ya usada, y acá un rechazo no es final
       payment.attempts += 1;
+      const gateway = this.gateways.forCharge(dto.provider);
       let charge;
       try {
-        charge = await this.gateway.createCharge({
+        charge = await gateway.createCharge({
           paymentId: payment.id,
           amountCents: payment.amountCents,
           currency: payment.currency,
-          token,
+          token: dto.token,
           idempotencyKey: `tab-pay-${payment.id}-${payment.attempts}`,
         });
       } catch (error) {
@@ -73,7 +76,7 @@ export class TabPaymentsService {
         throw error;
       }
 
-      payment.provider = this.gateway.name;
+      payment.provider = gateway.name;
       payment.providerChargeId = charge.chargeId;
 
       if (charge.status === 'pending') {
@@ -194,7 +197,8 @@ export class TabPaymentsService {
     assertTabTransition(payment.status, REFUNDED);
     if (!payment.providerChargeId) throw new Error(`El cobro ${payment.id} no tiene cargo en la pasarela para devolver`);
 
-    const { refundId } = await this.gateway.refund({
+    // Con la pasarela que cobró el último intento (el que se aprobó)
+    const { refundId } = await this.gateways.get(payment.provider ?? '').refund({
       chargeId: payment.providerChargeId,
       amountCents: payment.amountCents,
       idempotencyKey: `tab-refund-${payment.id}`,
@@ -210,7 +214,7 @@ export class TabPaymentsService {
     return manager.getRepository(TabPayment).findOne({ where: { tabId }, lock: { mode: 'pessimistic_write' } });
   }
 
-  lockByCharge(manager: EntityManager, providerChargeId: string): Promise<TabPayment | null> {
-    return manager.getRepository(TabPayment).findOne({ where: { providerChargeId }, lock: { mode: 'pessimistic_write' } });
+  lockByCharge(manager: EntityManager, provider: string, providerChargeId: string): Promise<TabPayment | null> {
+    return manager.getRepository(TabPayment).findOne({ where: { provider, providerChargeId }, lock: { mode: 'pessimistic_write' } });
   }
 }

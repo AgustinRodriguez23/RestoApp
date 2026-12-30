@@ -80,8 +80,15 @@ describe('HTTP (controllers + guards + validación + filtro de errores)', () => 
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual(paymentDto());
-      expect(payments.pay).toHaveBeenCalledWith(expect.objectContaining({ sub: 'user-1' }), PAYMENT_ID, 'tok_approved', KEY);
+      expect(payments.pay).toHaveBeenCalledWith(expect.objectContaining({ sub: 'user-1' }), PAYMENT_ID, { token: 'tok_approved' }, KEY);
       expect(res.headers['idempotent-replayed']).toBeUndefined();
+    });
+
+    it('pasa la pasarela elegida (la valida el servicio contra las habilitadas)', async () => {
+      payments.pay.mockResolvedValue({ status: 200, body: paymentDto(), replayed: false });
+
+      expect((await pay({ token: 'tok_approved', provider: 'simulated' })).status).toBe(200);
+      expect(payments.pay).toHaveBeenCalledWith(expect.anything(), PAYMENT_ID, { token: 'tok_approved', provider: 'simulated' }, KEY);
     });
 
     it('si la pasarela queda pendiente responde 202', async () => {
@@ -191,17 +198,19 @@ describe('HTTP (controllers + guards + validación + filtro de errores)', () => 
       const odd = '{ "eventId":"evt_1",  "type":"charge.succeeded", "chargeId":"ch_1" }'; // espacios raros: cambian la firma si se re-serializa
 
       const res = await request(app.getHttpServer())
-        .post('/webhooks/gateway')
+        .post('/webhooks/gateway?origen=test')
         .set('Content-Type', 'application/json')
         .set('x-gateway-signature', 't=1,v1=abc')
         .send(odd);
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ received: true, result: 'applied' });
-      const [raw, headers] = webhooks.handle.mock.calls[0];
-      expect(Buffer.isBuffer(raw)).toBe(true);
-      expect(raw.toString()).toBe(odd);
+      const [provider, { rawBody, headers, query }] = webhooks.handle.mock.calls[0];
+      expect(provider).toBe('simulated'); // /webhooks/gateway es el de la simulada
+      expect(Buffer.isBuffer(rawBody)).toBe(true);
+      expect(rawBody.toString()).toBe(odd);
       expect(headers['x-gateway-signature']).toBe('t=1,v1=abc');
+      expect(query).toEqual({ origen: 'test' }); // hay pasarelas que firman datos de la query
     });
 
     it('una firma inválida responde 401', async () => {

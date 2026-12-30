@@ -1,11 +1,13 @@
 /**
- * Contrato con la pasarela de pagos. El resto del servicio solo conoce esta interfaz, así que cambiar de
- * pasarela (simulada → Mercado Pago, Stripe...) es escribir un adaptador nuevo y elegirlo con PAYMENT_PROVIDER.
+ * Contrato con la pasarela de pagos. El resto del servicio solo conoce esta interfaz, así que sumar una pasarela
+ * (Mercado Pago, Stripe...) es escribir un adaptador nuevo y habilitarlo en PAYMENT_PROVIDERS. Puede haber varias
+ * a la vez: cada pago guarda con cuál se cobró, y la devolución y los webhooks van a esa (ver GatewayRegistry).
  *
  * Qué tiene que cumplir un adaptador real:
  *  - createCharge: cobrar. Puede resolver al instante (succeeded/failed) o quedar 'pending' y avisar después por webhook.
  *    Tiene que ser idempotente con `idempotencyKey` (reintentar no cobra dos veces).
- *  - parseWebhook: validar la firma del webhook con el secreto del proveedor y traducirlo a GatewayWebhookEvent.
+ *  - parseWebhook: validar la firma del webhook con el secreto del proveedor y traducirlo a GatewayWebhookEvent
+ *    (o null si el aviso no cambia nada para nosotros).
  *  - refund: devolver el dinero de un cobro; idempotente con `idempotencyKey`.
  */
 export interface ChargeInput {
@@ -41,16 +43,25 @@ export interface GatewayWebhookEvent {
   failureReason?: string;
 }
 
+/** El pedido HTTP del webhook tal cual llegó: cada pasarela firma partes distintas (el cuerpo, la query, headers). */
+export interface WebhookRequest {
+  /** Los bytes exactos recibidos: re-serializar el JSON cambiaría la firma. */
+  rawBody: Buffer;
+  headers: Record<string, string | string[] | undefined>;
+  query: Record<string, unknown>;
+}
+
 export interface PaymentGateway {
   readonly name: string;
   createCharge(input: ChargeInput): Promise<ChargeResult>;
-  /** Verifica la firma sobre el cuerpo CRUDO y devuelve el evento. Lanza InvalidWebhookError si no es auténtico. */
-  parseWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): GatewayWebhookEvent;
+  /**
+   * Verifica que el webhook sea auténtico y devuelve el evento, o null si el aviso no trae un resultado (por ejemplo,
+   * "el pago sigue en proceso"). Lanza InvalidWebhookError si no es auténtico. Es asíncrono porque hay pasarelas
+   * (Mercado Pago) que solo avisan "cambió el pago X" y el resultado hay que pedírselo.
+   */
+  parseWebhook(request: WebhookRequest): Promise<GatewayWebhookEvent | null>;
   refund(input: RefundInput): Promise<RefundResult>;
 }
-
-/** Token de inyección de Nest para pedir "la pasarela configurada". */
-export const PAYMENT_GATEWAY = Symbol('PAYMENT_GATEWAY');
 
 /** La pasarela no respondió o falló por un problema transitorio: el cobro NO se hizo y se puede reintentar. */
 export class GatewayUnavailableError extends Error {}

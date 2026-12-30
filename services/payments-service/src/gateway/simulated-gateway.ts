@@ -8,6 +8,7 @@ import {
   PaymentGateway,
   RefundInput,
   RefundResult,
+  WebhookRequest,
 } from './payment-gateway';
 import { SIGNATURE_HEADER, signWebhook, verifyWebhookSignature } from './webhook-signature';
 
@@ -89,7 +90,7 @@ export class SimulatedGateway implements PaymentGateway {
     return result;
   }
 
-  parseWebhook(rawBody: Buffer, headers: Record<string, string | string[] | undefined>): GatewayWebhookEvent {
+  async parseWebhook({ rawBody, headers }: WebhookRequest): Promise<GatewayWebhookEvent> {
     verifyWebhookSignature(this.options.webhookSecret, rawBody, headers[SIGNATURE_HEADER]);
     return JSON.parse(rawBody.toString('utf8')) as GatewayWebhookEvent;
   }

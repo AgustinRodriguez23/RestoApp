@@ -13,7 +13,8 @@ import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { configureApp } from '../app.setup';
-import { GatewayUnavailableError, PAYMENT_GATEWAY, PaymentGateway } from '../gateway/payment-gateway';
+import { GatewayRegistry } from '../gateway/gateway-registry';
+import { GatewayUnavailableError, PaymentGateway } from '../gateway/payment-gateway';
 import { signWebhook, SIGNATURE_HEADER } from '../gateway/webhook-signature';
 import { OutboxMessage } from '../messaging/entities/outbox-message.entity';
 import { createEnvelope } from '../messaging/event-envelope';
@@ -94,7 +95,7 @@ describe('payments-service (integración con PostgreSQL, RabbitMQ y pasarela sim
       DB_SCHEMA: SCHEMA,
       NODE_ENV: 'test',
       PORT: String(PORT),
-      PAYMENT_PROVIDER: 'simulated',
+      PAYMENT_PROVIDERS: 'simulated',
       GATEWAY_WEBHOOK_SECRET: SECRET,
       SIMULATED_WEBHOOK_DELAY_MS: '150',
       RABBITMQ_URL: RABBIT_URL,
@@ -123,7 +124,7 @@ describe('payments-service (integración con PostgreSQL, RabbitMQ y pasarela sim
     await app.listen(PORT);
     ds = moduleRef.get(DataSource);
     jwt = moduleRef.get(JwtService);
-    gateway = moduleRef.get(PAYMENT_GATEWAY);
+    gateway = moduleRef.get(GatewayRegistry).get('simulated');
     consumer = moduleRef.get(ReservationEventsConsumer);
 
     probe = await amqp.connect(RABBIT_URL);

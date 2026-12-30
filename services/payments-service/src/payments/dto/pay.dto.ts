@@ -1,7 +1,16 @@
-import { ApiProperty } from '@nestjs/swagger';
-import { IsString, MaxLength, MinLength } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class PayDto {
+  @ApiPropertyOptional({
+    example: 'simulated',
+    description: 'Con qué pasarela pagar (una de las habilitadas en PAYMENT_PROVIDERS). Sin este campo, la predeterminada.',
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(30)
+  provider?: string;
+
   @ApiProperty({
     example: 'tok_approved',
     description:

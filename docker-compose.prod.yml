@@ -209,7 +209,7 @@ services:
       DB_NAME: ${PAYMENTS_DB_NAME:-payments_db}
       JWT_SECRET: ${JWT_SECRET:?Definí JWT_SECRET en el archivo .env}
       RABBITMQ_URL: amqp://${RABBITMQ_USER:-reservas}:${RABBITMQ_PASSWORD:?Definí RABBITMQ_PASSWORD en el archivo .env}@rabbitmq:5672
-      PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-simulated}
+      PAYMENT_PROVIDERS: ${PAYMENT_PROVIDERS:-simulated}
       # Por defecto en false: si no se acepta a conciencia que los pagos son de mentira, payments no arranca
       ALLOW_SIMULATED_GATEWAY: ${ALLOW_SIMULATED_GATEWAY:-false}
       GATEWAY_WEBHOOK_SECRET: ${GATEWAY_WEBHOOK_SECRET:?Definí GATEWAY_WEBHOOK_SECRET en el archivo .env}
