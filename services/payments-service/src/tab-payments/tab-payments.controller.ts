@@ -62,7 +62,7 @@ export class TabPaymentsController {
     @IdempotencyKeyHeader() idempotencyKey: string,
     @Res({ passthrough: true }) res: Response,
   ): Promise<TabPaymentDto> {
-    const result = await this.tabPayments.pay(checkToken(payToken), dto.token, idempotencyKey);
+    const result = await this.tabPayments.pay(checkToken(payToken), dto, idempotencyKey);
     res.status(result.status === 202 ? HttpStatus.ACCEPTED : HttpStatus.OK);
     if (result.replayed) res.setHeader('Idempotent-Replayed', 'true');
     return result.body;

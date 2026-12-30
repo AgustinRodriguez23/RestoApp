@@ -9,7 +9,8 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { configureApp } from '../app.setup';
-import { PAYMENT_GATEWAY, PaymentGateway } from '../gateway/payment-gateway';
+import { GatewayRegistry } from '../gateway/gateway-registry';
+import { PaymentGateway } from '../gateway/payment-gateway';
 import { signWebhook, SIGNATURE_HEADER } from '../gateway/webhook-signature';
 import { OutboxMessage } from '../messaging/entities/outbox-message.entity';
 import { createEnvelope } from '../messaging/event-envelope';
@@ -111,7 +112,7 @@ describe('cobro de la cuenta con el QR (integración con PostgreSQL, RabbitMQ y 
       DB_SCHEMA: SCHEMA,
       NODE_ENV: 'test',
       PORT: String(PORT),
-      PAYMENT_PROVIDER: 'simulated',
+      PAYMENT_PROVIDERS: 'simulated',
       GATEWAY_WEBHOOK_SECRET: SECRET,
       SIMULATED_WEBHOOK_DELAY_MS: '150',
       RABBITMQ_URL: RABBIT_URL,
@@ -138,7 +139,7 @@ describe('cobro de la cuenta con el QR (integración con PostgreSQL, RabbitMQ y 
     configureApp(app);
     await app.listen(PORT);
     ds = moduleRef.get(DataSource);
-    gateway = moduleRef.get(PAYMENT_GATEWAY);
+    gateway = moduleRef.get(GatewayRegistry).get('simulated');
     tabQueue = moduleRef.get(TabEventsConsumer).queueName;
     queues = [tabQueue, moduleRef.get(ReservationEventsConsumer).queueName];
 

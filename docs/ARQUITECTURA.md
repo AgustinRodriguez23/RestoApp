@@ -423,7 +423,9 @@ Sobre de todos los eventos: `{ id, type, occurredAt, correlationId, data }` (el 
 | GET | `/payments/by-reservation/:reservationId` | quien reservó | Pago de una reserva |
 | GET | `/payments/:id` | quien reservó | Detalle |
 | POST | `/payments/:id/pay` | quien reservó | Cobra la seña. **`Idempotency-Key` obligatorio**. 200 (resuelto) o 202 (la pasarela avisará por webhook) |
-| POST | `/webhooks/gateway` | la pasarela (firma HMAC, sin JWT) | Resultado de cobros asíncronos |
+| POST | `/webhooks/gateway` | la pasarela simulada (firma HMAC, sin JWT) | Resultado de cobros asíncronos |
+| POST | `/webhooks/mercadopago` | Mercado Pago (firma `x-signature`, sin JWT) | "Cambió la orden X": se consulta el resultado |
+| GET | `/gateways` | público | Pasarelas habilitadas (la primera es la predeterminada) y la public key de Mercado Pago |
 | GET | `/health` | público | Base y RabbitMQ |
 
 Estados del pago: `PENDING → PROCESSING → SUCCEEDED → REFUNDED`, o `FAILED`, `EXPIRED`, `CANCELLED`.
@@ -432,7 +434,16 @@ Estados del pago: `PENDING → PROCESSING → SUCCEEDED → REFUNDED`, o `FAILED
 
 - **Idempotency-Key en la misma transacción que el cobro.** Si dos pedidos con la misma clave llegan a la vez, el segundo `INSERT` espera (lo serializa PostgreSQL) y después recibe la respuesta guardada: un solo cobro, sin estado "en proceso" ni locks propios. Si el proceso muere a mitad, todo se revierte y la clave queda libre. La misma clave con otro pedido → 422. Los errores 4xx se guardan y se repiten; los 5xx no (para poder reintentar). Además la pasarela recibe una clave estable por pago (`pay-<id>`): aunque algo falle entre el cobro y el guardado, reintentar no cobra dos veces.
 - **Un pago se cobra bajo un lock de su fila** (`SELECT … FOR UPDATE`): dos intentos simultáneos con claves distintas se ejecutan en fila y el segundo recibe 409.
-- **Pasarela detrás de una interfaz (`PaymentGateway`)**: `createCharge`, `parseWebhook` (verifica firma) y `refund`. Hoy hay una **pasarela simulada** con tokens de prueba y webhooks reales firmados. Como aprueba cualquier pago de prueba, con `NODE_ENV=production` el servicio **no arranca** con ella salvo que se ponga `ALLOW_SIMULATED_GATEWAY=true` (el `.env.example` lo trae en `true` para desarrollo y e2e). Para sumar **Mercado Pago** (o Stripe): escribir un `MercadoPagoGateway implements PaymentGateway`, agregar su rama en `gateway/gateway.module.ts` y poner `PAYMENT_PROVIDER=mercadopago` con sus credenciales. El resto del servicio no cambia. (Los tokens `tok_*` se reemplazan por el token que genera el SDK del navegador.)
+- **Pasarela detrás de una interfaz (`PaymentGateway`)**: `createCharge`, `parseWebhook` (verifica firma) y `refund`. Hoy hay una **pasarela simulada** con tokens de prueba y webhooks reales firmados. Como aprueba cualquier pago de prueba, con `NODE_ENV=production` el servicio **no arranca** con ella salvo que se ponga `ALLOW_SIMULATED_GATEWAY=true` (el `.env.example` lo trae en `true` para desarrollo y e2e). Sumar otra (Stripe, por ejemplo) es escribir su `implements PaymentGateway`, agregar su rama en `gateway/gateway.module.ts` y habilitarla en `PAYMENT_PROVIDERS`: así se sumó Mercado Pago.
+- **Varias pasarelas a la vez (`GatewayRegistry`)**: `PAYMENT_PROVIDERS` es una lista (la primera es la predeterminada) y quien paga elige con `provider` en el pedido de cobro. Cada pago guarda en `provider` con cuál se cobró, y **la devolución y los webhooks van a esa**, no a "la de ahora": si un pago se cobró con una pasarela que después se deshabilitó, devolverlo falla fuerte en vez de intentarlo con otra. Cada pasarela tiene su ruta de webhooks (la simulada sigue en `/webhooks/gateway`), y el cobro se busca por pasarela **y** id de cobro, porque los ids solo son únicos dentro de cada una.
+- **Mercado Pago (Checkout API, API de Orders)**: el navegador tokeniza la tarjeta con el formulario de Mercado Pago (Card Payment Brick) y payments crea con ese token una orden que se procesa en el momento (`POST /v1/orders`, `processing_mode: automatic`); los datos de la tarjeta nunca pasan por nuestro servidor. Se usa la API de Orders y no la de Pagos (`/v1/payments`) porque Mercado Pago marcó esa como *legacy*: no le suma funciones y la de Orders es la recomendada. El id de cobro que se guarda es el de la orden (`ORD01…`). Decisiones:
+  - **El importe sale de nuestra base**, nunca del formulario (el DTO ni siquiera acepta `transaction_amount`): si no, cualquiera paga una seña de $1.
+  - **Resultado**: orden `processed` → cobrado; `failed` o `canceled` → rechazado, con el motivo del cobro (`status_detail`). Una tarjeta rechazada vuelve como **HTTP 402 con la orden creada**: es un resultado (seña rechazada), no un error. Los estados intermedios (`processing`, `action_required`) quedan pendientes y se resuelven por webhook.
+  - **Idempotencia**: en `X-Idempotency-Key` va la clave estable del pago (`pay-<id>`, `tab-pay-<id>-<intento>`) más un hash del token de la tarjeta. Si el pedido se corta y reintentamos con el mismo token, Mercado Pago devuelve la misma orden. Con un token nuevo (la persona corrigió la tarjeta después de un error que no cobró nada) es otra clave: Mercado Pago responde 409 si se repite una clave con otro cuerpo, y la seña quedaría trabada.
+  - **Errores**: sin respuesta, timeout, 5xx o 429 → `GatewayUnavailableError` (502, no se cobró, se puede reintentar). Otro 4xx (token vencido, datos que no cierran) → 400 nuestro: no se cobró nada y la seña sigue pendiente. Un 401/403 es nuestro (credenciales) y se loguea como error.
+  - **El webhook no trae el resultado**: solo "cambió la orden X" (tema `order`). Se verifica la firma y se le pregunta a Mercado Pago (`GET /v1/orders/:id`). La firma es HMAC-SHA256 de `id:<data.id>;request-id:<x-request-id>;ts:<ts>;` (lo mismo que el validador del SDK oficial) y cubre el `data.id` de la **query**, no el cuerpo: por eso del cuerpo solo se lee el tema (`type`). Se deduplica por `<id de la orden>:<estado>`. No se rechazan firmas viejas por la hora: Mercado Pago reintenta cada 15 minutos y repetir un aviso viejo solo nos hace consultar el estado real.
+  - **Devolución**: `POST /v1/orders/:id/refund` por el cobro de la orden (antes se consulta la orden para saber su id), con el importe explícito y la clave `refund-<id>`.
+  - Credenciales: `MP_ACCESS_TOKEN` (secreta), `MP_PUBLIC_KEY` (pública, la entrega `GET /gateways`) y `MP_WEBHOOK_SECRET`, solo en el `.env` del servidor. La URL del webhook se configura en el panel de Mercado Pago: la API de Orders no la acepta por pedido. En la demo se usan las credenciales **de prueba**: no se mueve plata real.
 - **Webhooks**: firma HMAC-SHA256 con timestamp (`t=…,v1=…`), comparación en tiempo constante y tolerancia de 5 min contra repeticiones; se verifica sobre el **cuerpo crudo** (`rawBody`). Cada evento se deduplica por su id. Si el cobro todavía no existe (llegó antes de confirmarse el pedido), responde 404 y revierte, así la pasarela reintenta.
 - **Compensaciones**: pago rechazado → la reserva se cancela y la mesa vuelve a estar libre. Pago aprobado que llega cuando la reserva ya venció o se canceló → `reservation.refund_requested` → reembolso. Cancelación → reservations decide `refundable` (política de 24 h) y payments solo ejecuta.
 - **Mensajes desordenados**: si llega un evento sobre un pago que todavía no existe, se reintenta con demora (no es "veneno"): da tiempo a que llegue `reservation.created`.
@@ -441,7 +452,7 @@ Estados del pago: `PENDING → PROCESSING → SUCCEEDED → REFUNDED`, o `FAILED
 
 ### Limitaciones conocidas
 
-- **No hay conciliación**: si la pasarela cobra y nunca avisa (webhook perdido sin reintentos), el pago queda `PROCESSING`. Una pasarela real ofrece consultar el cobro; falta un proceso que lo haga periódicamente.
+- **No hay conciliación**: si la pasarela cobra y nunca avisa (webhook perdido sin reintentos), el pago queda `PROCESSING`. Mercado Pago ofrece consultar el cobro; falta un proceso que lo haga periódicamente. Lo mismo si se cae nuestro proceso justo después de que Mercado Pago aprobó: el pago sigue `PENDING` sin id de cobro, y su webhook recibe 404 hasta que alguien reintenta el pago (con la misma clave, Mercado Pago devuelve el pago ya hecho).
 - Una **DLQ** no tiene todavía quien la reprocese ni alarma: hoy se mira en el panel de RabbitMQ.
 - La pasarela simulada guarda su idempotencia en memoria (se pierde al reiniciar); una real la guarda ella.
 - El código de mensajería está **copiado** en reservations y payments (y los tests también): es candidato a paquete compartido, igual que seguridad y observabilidad.
@@ -1049,7 +1060,11 @@ Y en el servidor real (Hetzner, `https://restoapp.duckdns.org`): Caddy obtuvo el
   1. [x] `docker-compose.prod.yml`: solo Caddy publicado, TLS automático, HSTS, sin contraseñas por defecto, Grafana con login, y las imágenes de `release.yml` en vez de construir (ver «Producción»).
   2. [x] Una ruta pública para los webhooks de la pasarela (`/api/webhooks/gateway` a través de nginx).
   3. [x] Crear el VPS, apuntar el dominio y levantarlo (https://restoapp.duckdns.org).
-- [ ] **QR de pago con Mercado Pago**: un `MercadoPagoGateway` detrás de la interfaz `PaymentGateway`. Necesita el deploy, porque Mercado Pago avisa el resultado por webhook a una URL pública.
+- [ ] **Mercado Pago (modo prueba) en la demo, a elección junto a la simulada**:
+  1. [x] payments: varias pasarelas a la vez (`GatewayRegistry`), `MercadoPagoGateway`, su webhook (`/api/webhooks/mercadopago`) y `GET /gateways`.
+  2. [ ] BFF: los datos de la tarjeta en el pago y la lista de pasarelas.
+  3. [ ] Front: elegir pasarela y el formulario de Mercado Pago al pagar la seña.
+  4. [ ] Front: lo mismo en la página de pago de la mesa (QR).
 
 ## Estructura
 

@@ -1,7 +1,7 @@
 import { ConflictException, Logger } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
-import { PAYMENT_GATEWAY } from '../gateway/payment-gateway';
+import { GatewayRegistry } from '../gateway/gateway-registry';
 import { PoisonMessageError } from '../messaging/event-envelope';
 import { OutboxService } from '../messaging/outbox.service';
 import { IdempotencyService } from '../payments/idempotency.service';
@@ -21,6 +21,7 @@ const tabPayment = (overrides: Partial<TabPayment> = {}): TabPayment =>
     currency: 'ARS',
     status: PENDING,
     attempts: 1,
+    provider: 'simulated',
     providerChargeId: 'ch_1',
     providerRefundId: null,
     failureReason: null,
@@ -72,7 +73,7 @@ describe('TabPaymentsService (reglas, con mocks)', () => {
       providers: [
         TabPaymentsService,
         { provide: getRepositoryToken(TabPayment), useValue: {} },
-        { provide: PAYMENT_GATEWAY, useValue: gateway },
+        { provide: GatewayRegistry, useValue: new GatewayRegistry([gateway] as never) },
         { provide: OutboxService, useValue: outbox },
         { provide: IdempotencyService, useValue: {} },
       ],

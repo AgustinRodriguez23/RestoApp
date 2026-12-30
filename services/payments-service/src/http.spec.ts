@@ -4,7 +4,9 @@ import { JwtService } from '@nestjs/jwt';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { configureApp } from './app.setup';
-import { InvalidWebhookError } from './gateway/payment-gateway';
+import { GatewayRegistry } from './gateway/gateway-registry';
+import { GatewaysController } from './gateway/gateways.controller';
+import { GatewayUnavailableError, InvalidWebhookError, PaymentGateway } from './gateway/payment-gateway';
 import { PaymentsController } from './payments/payments.controller';
 import { PaymentsService } from './payments/payments.service';
 import { WebhooksController } from './payments/webhooks.controller';
@@ -38,10 +40,15 @@ describe('HTTP (controllers + guards + validación + filtro de errores)', () => 
         ConfigModule.forRoot({ isGlobal: true, ignoreEnvFile: true, load: [() => ({ JWT_SECRET: 'test-secret' })] }),
         SecurityModule,
       ],
-      controllers: [PaymentsController, WebhooksController],
+      controllers: [PaymentsController, WebhooksController, GatewaysController],
       providers: [
         { provide: PaymentsService, useValue: payments },
         { provide: WebhooksService, useValue: webhooks },
+        {
+          provide: GatewayRegistry,
+          // Solo importan el nombre y la config pública: el controller no cobra
+          useValue: new GatewayRegistry([{ name: 'simulated' }, { name: 'mercadopago', publicConfig: { publicKey: 'TEST-public' } }] as unknown as PaymentGateway[]),
+        },
       ],
     }).compile();
 
@@ -80,8 +87,38 @@ describe('HTTP (controllers + guards + validación + filtro de errores)', () => 
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual(paymentDto());
-      expect(payments.pay).toHaveBeenCalledWith(expect.objectContaining({ sub: 'user-1' }), PAYMENT_ID, 'tok_approved', KEY);
+      expect(payments.pay).toHaveBeenCalledWith(expect.objectContaining({ sub: 'user-1' }), PAYMENT_ID, { token: 'tok_approved' }, KEY);
       expect(res.headers['idempotent-replayed']).toBeUndefined();
+    });
+
+    it('pasa los datos de la tarjeta de Mercado Pago, validados', async () => {
+      payments.pay.mockResolvedValue({ status: 200, body: paymentDto(), replayed: false });
+      const card = { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 1, payerEmail: 'a@b.com', payerIdentification: { type: 'DNI', number: '123' } };
+
+      expect((await pay({ token: 'mp-token', provider: 'mercadopago', card })).status).toBe(200);
+      expect(payments.pay).toHaveBeenCalledWith(expect.anything(), PAYMENT_ID, { token: 'mp-token', provider: 'mercadopago', card }, KEY);
+    });
+
+    it.each([
+      ['sin medio de pago', { paymentTypeId: 'credit_card', installments: 1, payerEmail: 'a@b.com' }],
+      ['sin tipo de tarjeta', { paymentMethodId: 'visa', installments: 1, payerEmail: 'a@b.com' }],
+      ['tipo de tarjeta desconocido', { paymentMethodId: 'visa', paymentTypeId: 'ticket', installments: 1, payerEmail: 'a@b.com' }],
+      ['cuotas en 0', { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 0, payerEmail: 'a@b.com' }],
+      ['email inválido', { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 1, payerEmail: 'no-es-un-email' }],
+      [
+        'con el importe (no se acepta: sale de nuestra base)',
+        { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 1, payerEmail: 'a@b.com', transaction_amount: 1 },
+      ],
+    ])('datos de tarjeta inválidos (%s): 400', async (_, card) => {
+      expect((await pay({ token: 'mp-token', provider: 'mercadopago', card })).status).toBe(400);
+      expect(payments.pay).not.toHaveBeenCalled();
+    });
+
+    it('pasa la pasarela elegida (la valida el servicio contra las habilitadas)', async () => {
+      payments.pay.mockResolvedValue({ status: 200, body: paymentDto(), replayed: false });
+
+      expect((await pay({ token: 'tok_approved', provider: 'simulated' })).status).toBe(200);
+      expect(payments.pay).toHaveBeenCalledWith(expect.anything(), PAYMENT_ID, { token: 'tok_approved', provider: 'simulated' }, KEY);
     });
 
     it('si la pasarela queda pendiente responde 202', async () => {
@@ -191,17 +228,19 @@ describe('HTTP (controllers + guards + validación + filtro de errores)', () => 
       const odd = '{ "eventId":"evt_1",  "type":"charge.succeeded", "chargeId":"ch_1" }'; // espacios raros: cambian la firma si se re-serializa
 
       const res = await request(app.getHttpServer())
-        .post('/webhooks/gateway')
+        .post('/webhooks/gateway?origen=test')
         .set('Content-Type', 'application/json')
         .set('x-gateway-signature', 't=1,v1=abc')
         .send(odd);
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ received: true, result: 'applied' });
-      const [raw, headers] = webhooks.handle.mock.calls[0];
-      expect(Buffer.isBuffer(raw)).toBe(true);
-      expect(raw.toString()).toBe(odd);
+      const [provider, { rawBody, headers, query }] = webhooks.handle.mock.calls[0];
+      expect(provider).toBe('simulated'); // /webhooks/gateway es el de la simulada
+      expect(Buffer.isBuffer(rawBody)).toBe(true);
+      expect(rawBody.toString()).toBe(odd);
       expect(headers['x-gateway-signature']).toBe('t=1,v1=abc');
+      expect(query).toEqual({ origen: 'test' }); // hay pasarelas que firman datos de la query
     });
 
     it('una firma inválida responde 401', async () => {
@@ -221,10 +260,45 @@ describe('HTTP (controllers + guards + validación + filtro de errores)', () => 
       expect(res.status).toBe(400);
     });
 
+    it('si no se pudo consultar a la pasarela responde 503 (la pasarela reintenta)', async () => {
+      webhooks.handle.mockRejectedValue(new GatewayUnavailableError('Mercado Pago respondió 503'));
+
+      expect((await request(app.getHttpServer()).post('/webhooks/gateway').set('Content-Type', 'application/json').send(body)).status).toBe(503);
+    });
+
     it('si el cobro no existe todavía responde 404 (la pasarela reintenta)', async () => {
       webhooks.handle.mockRejectedValue(new NotFoundException('No hay un pago para el cobro ch_1'));
 
       expect((await request(app.getHttpServer()).post('/webhooks/gateway').set('Content-Type', 'application/json').send(body)).status).toBe(404);
+    });
+  });
+
+  describe('POST /webhooks/mercadopago', () => {
+    it('va a Mercado Pago con la query y los headers que firma (data.id, x-signature, x-request-id)', async () => {
+      webhooks.handle.mockResolvedValue('ignored');
+
+      const res = await request(app.getHttpServer())
+        .post('/webhooks/mercadopago?data.id=1325&type=payment')
+        .set('Content-Type', 'application/json')
+        .set('x-signature', 'ts=1,v1=abc')
+        .set('x-request-id', 'req-1')
+        .send(JSON.stringify({ type: 'payment', data: { id: '1325' } }));
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ received: true, result: 'ignored' });
+      const [provider, { headers, query }] = webhooks.handle.mock.calls[0];
+      expect(provider).toBe('mercadopago');
+      expect(query).toEqual({ 'data.id': '1325', type: 'payment' }); // el punto no se interpreta como objeto
+      expect(headers).toMatchObject({ 'x-signature': 'ts=1,v1=abc', 'x-request-id': 'req-1' });
+    });
+  });
+
+  describe('GET /gateways', () => {
+    it('lista las habilitadas (la primera es la predeterminada) con su config pública, sin JWT', async () => {
+      const res = await request(app.getHttpServer()).get('/gateways');
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual([{ name: 'simulated' }, { name: 'mercadopago', publicKey: 'TEST-public' }]);
     });
   });
 });
