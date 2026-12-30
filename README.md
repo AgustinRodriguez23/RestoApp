@@ -8,9 +8,27 @@ Por dentro es un sistema de **microservicios** con NestJS que se coordinan por e
 
 > Los pagos son simulados: no se cobra dinero real. Al pagar la seña o la cuenta se elige un medio de prueba (aprobado, rechazado, lento...) para ver cómo responde el sistema en cada caso.
 
-| Inicio | Restaurante | En el celular |
-|---|---|---|
-| ![Inicio](./docs/img/inicio.png) | ![Restaurante con horarios libres y carta](./docs/img/restaurante.png) | ![Vista en el celular](./docs/img/celular.png) |
+| Panel del dueño | La cuenta de una mesa, con su QR |
+|---|---|
+| ![Panel del dueño: las reservas del día con su estado](./docs/img/panel.png) | ![Cuenta cerrada de una mesa: total, seña descontada y QR para pagar](./docs/img/mesa-qr.png) |
+| **Inicio** | **Reservar una mesa** |
+| ![Inicio con los restaurantes](./docs/img/inicio.png) | ![Restaurante con los horarios libres para reservar](./docs/img/restaurante.png) |
+
+<p align="center">
+  <img src="./docs/img/pagar-celular.png" width="230" alt="La cuenta en el celular después de escanear el QR, con la seña descontada">
+  <img src="./docs/img/pagado-celular.png" width="230" alt="Cuenta paga: se le avisa al local">
+  <img src="./docs/img/celular.png" width="230" alt="Reservar una mesa desde el celular">
+</p>
+<p align="center"><em>En el celular: la mesa escanea el QR y paga sin tener cuenta · reservar una mesa</em></p>
+
+## Probalo en 3 minutos
+
+1. Entrá a la [demo](https://restoapp.duckdns.org), tocá **Ingresar** y después **Probar como cliente**. Elegí *Bodegón La Demo* y un horario de hoy, y pagá la seña con «Tarjeta aprobada». Con «Tarjeta rechazada» o «Pago lento» se ve cómo reacciona el sistema.
+2. Salí y entrá con **Probar como dueño**: la reserva nueva llegó a la campanita y aparece en el panel del día.
+3. En **Mesas y cuentas**, tocá la mesa de tu reserva (o la de cualquier reserva de ejemplo de hoy) y abrí la cuenta con ella. Cargá un par de platos y cerrá la cuenta: la seña ya viene descontada y aparece el QR.
+4. Escaneá el QR con el celular (o tocá «Abrir la página de pago») y pagá. La mesa se libera sola, llega el aviso y la reserva queda como «asistió».
+
+La demo vuelve a su estado inicial todos los días.
 
 ## Qué se puede hacer
 
