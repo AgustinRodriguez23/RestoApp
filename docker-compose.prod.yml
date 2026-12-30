@@ -214,6 +214,11 @@ services:
       ALLOW_SIMULATED_GATEWAY: ${ALLOW_SIMULATED_GATEWAY:-false}
       GATEWAY_WEBHOOK_SECRET: ${GATEWAY_WEBHOOK_SECRET:?Definí GATEWAY_WEBHOOK_SECRET en el archivo .env}
       SIMULATED_WEBHOOK_DELAY_MS: ${SIMULATED_WEBHOOK_DELAY_MS:-3000}
+      # Mercado Pago (solo si PAYMENT_PROVIDERS lo incluye). Vacías no hacen nada
+      MP_ACCESS_TOKEN: ${MP_ACCESS_TOKEN:-}
+      MP_PUBLIC_KEY: ${MP_PUBLIC_KEY:-}
+      MP_WEBHOOK_SECRET: ${MP_WEBHOOK_SECRET:-}
+      MP_NOTIFICATION_URL: ${MP_NOTIFICATION_URL:-}
 
   notifications-service:
     <<: *app

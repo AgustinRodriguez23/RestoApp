@@ -168,6 +168,25 @@ describe('createGateways (qué pasarelas se habilitan por configuración)', () =
     expect(() => createGateways(config(env))).toThrow(/GATEWAY_WEBHOOK_SECRET.*valor de ejemplo/);
   });
 
+  describe('mercadopago', () => {
+    const mp = { MP_ACCESS_TOKEN: 'TEST-token', MP_PUBLIC_KEY: 'TEST-public', MP_WEBHOOK_SECRET: 'mp-secret' };
+
+    it('conviven las dos, en el orden pedido (la primera es la predeterminada)', () => {
+      const registry = createGateways(config({ PAYMENT_PROVIDERS: 'simulated,mercadopago', GATEWAY_WEBHOOK_SECRET: 's', ...mp }));
+
+      expect(registry.names).toEqual(['simulated', 'mercadopago']);
+      expect(registry.get('mercadopago').publicConfig).toEqual({ publicKey: 'TEST-public' });
+    });
+
+    it('sola no pide el secreto de la simulada (ni ALLOW_SIMULATED_GATEWAY en producción)', () => {
+      expect(createGateways(config({ PAYMENT_PROVIDERS: 'mercadopago', NODE_ENV: 'production', ...mp })).names).toEqual(['mercadopago']);
+    });
+
+    it.each(['MP_ACCESS_TOKEN', 'MP_PUBLIC_KEY', 'MP_WEBHOOK_SECRET'])('sin %s no arranca, y dice cuál falta (vacía también cuenta)', (missing) => {
+      expect(() => createGateways(config({ PAYMENT_PROVIDERS: 'mercadopago', ...mp, [missing]: ' ' }))).toThrow(new RegExp(`falta ${missing}`));
+    });
+  });
+
   it('sin secreto de webhook no arranca (no se acepta un secreto por defecto)', () => {
     expect(() => createGateways(config({}))).toThrow(/GATEWAY_WEBHOOK_SECRET/);
   });

@@ -6,11 +6,12 @@ import {
   Post,
   RawBodyRequest,
   Req,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { Request } from 'express';
-import { InvalidWebhookError } from '../gateway/payment-gateway';
+import { GatewayUnavailableError, InvalidWebhookError } from '../gateway/payment-gateway';
 import { WebhooksService } from './webhooks.service';
 
 /**
@@ -31,6 +32,12 @@ export class WebhooksController {
     return this.handle('simulated', req);
   }
 
+  @Post('mercadopago')
+  @HttpCode(HttpStatus.OK)
+  mercadopago(@Req() req: RawBodyRequest<Request>) {
+    return this.handle('mercadopago', req);
+  }
+
   private async handle(provider: string, req: RawBodyRequest<Request>) {
     if (!req.rawBody) throw new BadRequestException('Falta el cuerpo del webhook');
 
@@ -40,6 +47,8 @@ export class WebhooksController {
     } catch (error) {
       if (error instanceof InvalidWebhookError) throw new UnauthorizedException(error.message);
       if (error instanceof SyntaxError) throw new BadRequestException('El cuerpo del webhook no es JSON válido');
+      // No pudimos preguntarle el resultado a la pasarela: 503, y la pasarela reintenta el aviso más tarde
+      if (error instanceof GatewayUnavailableError) throw new ServiceUnavailableException(error.message);
       throw error;
     }
   }

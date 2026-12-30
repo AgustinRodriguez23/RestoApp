@@ -10,6 +10,19 @@
  *    (o null si el aviso no cambia nada para nosotros).
  *  - refund: devolver el dinero de un cobro; idempotente con `idempotencyKey`.
  */
+
+/**
+ * Lo que devuelve el formulario de tarjeta de una pasarela real además del token (Mercado Pago: medio de pago, banco,
+ * cuotas y email de quien paga). La simulada no lo usa.
+ */
+export interface CardDetails {
+  paymentMethodId: string;
+  issuerId?: string;
+  installments: number;
+  payerEmail: string;
+  payerIdentification?: { type: string; number: string };
+}
+
 export interface ChargeInput {
   paymentId: string;
   amountCents: number;
@@ -18,6 +31,9 @@ export interface ChargeInput {
   token: string;
   /** Clave estable por pago: reintentar el mismo cobro no genera un segundo cargo. */
   idempotencyKey: string;
+  card?: CardDetails;
+  /** Lo que ve quien paga en el resumen de la pasarela. */
+  description?: string;
 }
 
 export type ChargeResult =
@@ -53,6 +69,8 @@ export interface WebhookRequest {
 
 export interface PaymentGateway {
   readonly name: string;
+  /** Lo que necesita el navegador para pagar con esta pasarela (Mercado Pago: la public key). Nunca un secreto. */
+  readonly publicConfig?: Record<string, string>;
   createCharge(input: ChargeInput): Promise<ChargeResult>;
   /**
    * Verifica que el webhook sea auténtico y devuelve el evento, o null si el aviso no trae un resultado (por ejemplo,

@@ -2,10 +2,12 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { requireSecret } from '../common/secrets';
 import { GatewayRegistry } from './gateway-registry';
+import { GatewaysController } from './gateways.controller';
+import { MercadoPagoGateway } from './mercadopago-gateway';
 import { PaymentGateway } from './payment-gateway';
 import { SimulatedGateway } from './simulated-gateway';
 
-export const SUPPORTED_PROVIDERS = ['simulated'] as const;
+export const SUPPORTED_PROVIDERS = ['simulated', 'mercadopago'] as const;
 
 /**
  * Arma las pasarelas que pide PAYMENT_PROVIDERS (separadas por coma; la primera es la predeterminada). Para sumar
@@ -37,12 +39,28 @@ function createGateway(provider: string, config: ConfigService): PaymentGateway 
         webhookDelayMs: Number(config.get<string>('SIMULATED_WEBHOOK_DELAY_MS') ?? 3000),
       });
     }
+    case 'mercadopago':
+      // Las credenciales salen del panel de developers de Mercado Pago. Con las de prueba no se mueve plata real.
+      return new MercadoPagoGateway({
+        accessToken: requireMercadoPago(config, 'MP_ACCESS_TOKEN'),
+        publicKey: requireMercadoPago(config, 'MP_PUBLIC_KEY'),
+        webhookSecret: requireMercadoPago(config, 'MP_WEBHOOK_SECRET'),
+        notificationUrl: config.get<string>('MP_NOTIFICATION_URL') || undefined,
+      });
     default:
       throw new Error(`PAYMENT_PROVIDERS incluye "${provider}", que no está soportado. Opciones: ${SUPPORTED_PROVIDERS.join(', ')}`);
   }
 }
 
+/** Vacía cuenta como faltante: el compose pasa las variables aunque no estén definidas (`${MP_ACCESS_TOKEN:-}`). */
+function requireMercadoPago(config: ConfigService, name: string): string {
+  const value = config.get<string>(name)?.trim();
+  if (!value) throw new Error(`PAYMENT_PROVIDERS incluye mercadopago pero falta ${name} (sale del panel de developers de Mercado Pago)`);
+  return value;
+}
+
 @Module({
+  controllers: [GatewaysController],
   providers: [
     {
       provide: GatewayRegistry,

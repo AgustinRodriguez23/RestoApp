@@ -65,6 +65,8 @@ export class TabPaymentsService {
           amountCents: payment.amountCents,
           currency: payment.currency,
           token: dto.token,
+          card: dto.card,
+          description: `Cuenta de la mesa ${payment.tableNumber}`,
           idempotencyKey: `tab-pay-${payment.id}-${payment.attempts}`,
         });
       } catch (error) {

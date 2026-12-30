@@ -83,6 +83,8 @@ export class PaymentsService {
           amountCents: locked.amountCents,
           currency: locked.currency,
           token: dto.token,
+          card: dto.card,
+          description: 'Seña de una reserva',
           idempotencyKey: `pay-${locked.id}`,
         });
       } catch (error) {
