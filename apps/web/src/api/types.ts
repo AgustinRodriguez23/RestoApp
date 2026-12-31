@@ -118,6 +118,23 @@ export interface Payment {
   failureReason: string | null;
 }
 
+/** Pasarela habilitada en el servidor. publicKey: la clave pública que necesita su formulario (no es secreta). */
+export interface PaymentGateway {
+  name: string;
+  publicKey?: string;
+}
+
+export type CardPaymentType = 'credit_card' | 'debit_card' | 'prepaid_card';
+
+/** Lo que el formulario de la pasarela informa de la tarjeta. El número nunca: queda dentro del token. */
+export interface CardDetails {
+  paymentMethodId: string;
+  paymentTypeId: CardPaymentType;
+  installments: number;
+  payerEmail: string;
+  payerIdentification?: { type: string; number: string };
+}
+
 export interface Reservation {
   id: string;
   restaurantId: string;

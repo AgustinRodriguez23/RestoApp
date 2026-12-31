@@ -146,3 +146,12 @@
     }
   }
 }
+
+/*
+  Formulario de Mercado Pago: su <form> trae min-width: 282px y a 320 px no entra en la tarjeta de pago (la página
+  quedaba con scroll horizontal). Sin ese mínimo, el formulario se acomoda solo (apila los campos). Va fuera de
+  @layer a propósito: MP inyecta sus estilos sin capa, y una regla sin capa le gana a cualquier capa de Tailwind.
+*/
+#cardPaymentBrick_container form {
+  min-width: 0;
+}
