@@ -18,6 +18,8 @@ const RES_ID = '3f2b1c5e-8a41-4c0e-9d3a-7a1f2b6c9d10';
 
 const ok = (body: unknown) => ({ body });
 const fail = (status: number, message: string) => ({ status, body: { statusCode: status, error: 'Err', message } });
+/** Lo que manda el front cuando se paga con el formulario de Mercado Pago, además del token. */
+const CARD = { paymentMethodId: 'visa', paymentTypeId: 'credit_card', installments: 1, payerEmail: 'comprador@example.com', payerIdentification: { type: 'DNI', number: '12345678' } };
 
 describe('web-bff (HTTP + servicios falsos)', () => {
   let app: INestApplication;
@@ -548,6 +550,29 @@ describe('web-bff (HTTP + servicios falsos)', () => {
       expect(post.body).toEqual({ token: 'tok_approved' });
       expect(post.headers['idempotency-key']).toBe(KEY);
       expect(post.headers.authorization).toBe(payments.calls[0].headers.authorization);
+    });
+
+    it('con Mercado Pago reenvía la pasarela elegida y los datos de la tarjeta tal cual', async () => {
+      payments.handler = (call) => (call.method === 'GET' ? ok(payment()) : ok(payment('SUCCEEDED')));
+      const body = { token: 'tok-del-formulario', provider: 'mercadopago', card: CARD };
+
+      expect((await pay(body)).status).toBe(200);
+
+      expect(payments.calls[1].body).toEqual(body);
+    });
+
+    it('valida la pasarela y la tarjeta ANTES de llamar a nadie (y el importe nunca viene del navegador)', async () => {
+      const invalidCards = [
+        { ...CARD, paymentTypeId: undefined },
+        { ...CARD, paymentTypeId: 'ticket' },
+        { ...CARD, installments: 0 },
+        { ...CARD, payerEmail: 'no-es-mail' },
+        { ...CARD, payerIdentification: { type: 'DNI' } },
+        { ...CARD, transaction_amount: 1 },
+      ];
+      for (const card of invalidCards) expect((await pay({ token: 'x', provider: 'mercadopago', card })).status).toBe(400);
+      expect((await pay({ token: 'x', provider: 'p'.repeat(31) })).status).toBe(400);
+      expect(payments.calls).toHaveLength(0);
     });
 
     it('una respuesta repetida de payments (misma Idempotency-Key) se reconoce con el header Idempotent-Replayed', async () => {
@@ -1228,6 +1253,18 @@ describe('web-bff (HTTP + servicios falsos)', () => {
       expect(payments.calls[0].headers['idempotency-key']).toBe(KEY);
     });
 
+    it('con Mercado Pago reenvía la pasarela y la tarjeta; una tarjeta inválida es 400 sin cobrar', async () => {
+      const code = newCode();
+      payments.handler = () => ok(tabPayment('SUCCEEDED'));
+      const body = { token: 'tok-del-formulario', provider: 'mercadopago', card: CARD };
+
+      await server().post(`/tabs/${code}/pay`).set('Idempotency-Key', KEY).send(body).expect(200);
+      expect(payments.calls[0].body).toEqual(body);
+
+      await server().post(`/tabs/${code}/pay`).set('Idempotency-Key', KEY).send({ ...body, card: { ...CARD, paymentTypeId: 'ticket' } }).expect(400);
+      expect(payments.calls).toHaveLength(1);
+    });
+
     it('sin Idempotency-Key o sin medio de pago, 400 sin cobrar nada; un 409 (ya paga) llega tal cual', async () => {
       const code = newCode();
       await server().post(`/tabs/${code}/pay`).send({ token: 'tok_approved' }).expect(400);
@@ -1260,6 +1297,24 @@ describe('web-bff (HTTP + servicios falsos)', () => {
       expect(blocked.body).toMatchObject({ statusCode: 429, error: 'Too Many Requests', message: expect.stringMatching(/Demasiados pedidos/) });
       expect(payments.calls).toHaveLength(10);
       expect((await pay(newCode())).status).toBe(200);
+    });
+  });
+
+  describe('pasarelas de pago (/payment-gateways, sin sesión)', () => {
+    it('pasa la lista de payments-service, solo con lo que necesita el navegador', async () => {
+      payments.handler = (call) =>
+        call.path === '/gateways' ? ok([{ name: 'simulated' }, { name: 'mercadopago', publicKey: 'TEST-public', interno: 'no tiene que salir' }]) : fail(404, 'no existe');
+
+      const res = await server().get('/payment-gateways').expect(200);
+
+      expect(res.body).toEqual([{ name: 'simulated' }, { name: 'mercadopago', publicKey: 'TEST-public' }]);
+      expect(payments.calls[0]).toMatchObject({ method: 'GET', path: '/gateways' });
+    });
+
+    it('si payments-service no responde, 502', async () => {
+      payments.handler = () => fail(500, 'caído');
+
+      expect((await server().get('/payment-gateways')).status).toBe(502);
     });
   });
 
@@ -1452,6 +1507,7 @@ describe('web-bff (HTTP + servicios falsos)', () => {
           '/owner/tabs/{id}/items/{itemId}',
           '/owner/tabs/{id}/close',
           '/owner/tabs/{id}/cancel',
+          '/payment-gateways',
           '/reservations',
           '/reservations/mine',
           '/reservations/{id}',

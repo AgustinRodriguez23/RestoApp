@@ -6,6 +6,7 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { OwnerModule } from './owner/owner.module';
 import { OwnerRequestsModule } from './owner-requests/owner-requests.module';
 import { OverviewModule } from './overview/overview.module';
+import { PaymentsModule } from './payments/payments.module';
 import { ReservationsModule } from './reservations/reservations.module';
 import { RestaurantsModule } from './restaurants/restaurants.module';
 import { TabsModule } from './tabs/tabs.module';
@@ -23,6 +24,7 @@ import { UpstreamModule } from './upstream/upstream.module';
     OwnerRequestsModule,
     NotificationsModule,
     TabsModule,
+    PaymentsModule,
   ],
   controllers: [HealthController],
 })

@@ -139,8 +139,8 @@ async function main() {
     http('POST', `${BFF}/reservations`, { token, headers: { 'x-correlation-id': correlationId }, body: { restaurantId, partySize: 3, startsAt, ...extra } });
   const reservation = async (id, token = customer) => (await http('GET', `${BFF}/reservations/${id}`, { token })).body;
   const payment = async (id, token = customer) => (await http('GET', `${BFF}/reservations/${id}/payment`, { token })).body;
-  const pay = (id, tok, key = randomUUID(), token = customer) =>
-    http('POST', `${BFF}/reservations/${id}/pay`, { token, headers: { 'idempotency-key': key }, body: { token: tok } });
+  const pay = (id, tok, key = randomUUID(), token = customer, extra = {}) =>
+    http('POST', `${BFF}/reservations/${id}/pay`, { token, headers: { 'idempotency-key': key }, body: { token: tok, ...extra } });
   // Para cuando pagar es solo un paso previo del escenario: si falla, que se vea acá y no como un timeout más adelante
   const payOk = async (id, tok, token = customer) => {
     const res = await pay(id, tok, randomUUID(), token);
@@ -695,6 +695,24 @@ async function main() {
     check('un código inventado da 404', (await publicTab('x'.repeat(32))).status === 404);
 
     if (dishId) await http('DELETE', `${base}/menu-items/${dishId}`, { token: owner });
+  }
+
+  // ------------------------------------------------------------------ 16
+  section('16. Elegir la pasarela: la lista es pública y el cobro usa la elegida');
+  {
+    const gateways = await http('GET', `${BFF}/payment-gateways`);
+    const list = Array.isArray(gateways.body) ? gateways.body : [];
+    check('GET /payment-gateways responde sin sesión, con la simulada habilitada', gateways.status === 200 && list.some((g) => g.name === 'simulated'), JSON.stringify(gateways.body));
+    check('solo expone el nombre y, si corresponde, la credencial pública', list.every((g) => Object.keys(g).every((k) => k === 'name' || k === 'publicKey')));
+
+    // Un cliente nuevo: los escenarios anteriores dejan reservas esperando la seña y hay un tope por cliente
+    const payer = await register('CUSTOMER', 'gateways');
+    const r = (await reserve(slot(freshDay()), {}, payer)).body;
+    const unknown = await pay(r.id, 'tok_approved', randomUUID(), payer, { provider: 'no-habilitada' });
+    check('una pasarela no habilitada da 400 y no cobra', unknown.status === 400 && (await payment(r.id, payer)).status === 'PENDING', String(unknown.status));
+    const chosen = await pay(r.id, 'tok_approved', randomUUID(), payer, { provider: 'simulated' });
+    check('eligiendo la simulada a mano, cobra con ella', chosen.status === 200 && chosen.body.status === 'SUCCEEDED', JSON.stringify(chosen.body));
+    await waitStatus(r.id, 'CONFIRMED', payer);
   }
 
   // ------------------------------------------------------------------ 7
