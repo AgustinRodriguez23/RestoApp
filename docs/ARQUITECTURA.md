@@ -312,7 +312,7 @@ Es la única puerta que usará el frontend. Valida el JWT, reenvía a los servic
 | POST | `/reservations` | Crea la reserva; la respuesta incluye el nombre del restaurante |
 | GET | `/reservations/mine` | Mis reservas, **cada una con el nombre de su restaurante y el estado de su pago** |
 | GET | `/reservations/:id`, POST `/reservations/:id/cancel` | Ver y cancelar |
-| POST | `/reservations/:id/pay` | **Paga la seña** (header `Idempotency-Key` obligatorio): busca el pago de la reserva y cobra |
+| POST | `/reservations/:id/pay` | **Paga la seña** (header `Idempotency-Key` obligatorio): busca el pago de la reserva y cobra. Cuerpo: `token` y, para elegir pasarela, `provider`; con Mercado Pago, también `card` (lo que devuelve su formulario, nunca el importe). Lo mismo en `/tabs/:code/pay` |
 | GET | `/reservations/:id/payment` | Estado del pago de la seña |
 | GET | `/me/overview` | **Agregada**: mi perfil + mis próximas 5 reservas + las que esperan el pago |
 | GET | `/owner/restaurants` | **Dueño**: mis restaurantes |
@@ -330,6 +330,7 @@ Es la única puerta que usará el frontend. Valida el JWT, reenvía a los servic
 | POST | `/owner/tabs/:id/close`, `/owner/tabs/:id/cancel` | **Dueño**: cerrar (sale el código del QR) o anular |
 | GET | `/tabs/:code` | **Sin sesión, agregada**: la cuenta del QR (tabs) + el estado de su cobro (payments). Con límite de pedidos |
 | POST | `/tabs/:code/pay` | **Sin sesión**: paga la cuenta (header `Idempotency-Key` obligatorio). Con límite de pedidos |
+| GET | `/payment-gateways` | **Sin sesión**: con qué pasarelas se puede pagar (la primera es la predeterminada). Pasa la lista de payments-service dejando solo `name` y `publicKey` |
 | GET | `/health` | Estado del BFF y de cada servicio (`ok` / `degraded`) |
 
 ### Decisiones de diseño
@@ -1062,7 +1063,7 @@ Y en el servidor real (Hetzner, `https://restoapp.duckdns.org`): Caddy obtuvo el
   3. [x] Crear el VPS, apuntar el dominio y levantarlo (https://restoapp.duckdns.org).
 - [ ] **Mercado Pago (modo prueba) en la demo, a elección junto a la simulada**:
   1. [x] payments: varias pasarelas a la vez (`GatewayRegistry`), `MercadoPagoGateway`, su webhook (`/api/webhooks/mercadopago`) y `GET /gateways`.
-  2. [ ] BFF: los datos de la tarjeta en el pago y la lista de pasarelas.
+  2. [x] BFF: los datos de la tarjeta en el pago (`provider` y `card`, validados antes de llamar a payments) y `GET /payment-gateways`.
   3. [ ] Front: elegir pasarela y el formulario de Mercado Pago al pagar la seña.
   4. [ ] Front: lo mismo en la página de pago de la mesa (QR).
 
