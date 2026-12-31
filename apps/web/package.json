@@ -13,7 +13,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@fontsource-variable/bricolage-grotesque": "^5.3.2",
+    "@fontsource-variable/bricolage-grotesque": "^6.0.2",
     "@fontsource-variable/instrument-sans": "^5.3.1",
     "@mercadopago/sdk-react": "^1.2.0",
     "@reduxjs/toolkit": "^2.16.0",
