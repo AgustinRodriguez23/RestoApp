@@ -1,6 +1,6 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
-import type { AppNotification, CreateReservationInput, DemoRole, NotificationsPage, DaySummary, MenuCategory, MenuItemInput, OwnerRequest, OwnerRequestInput, OwnerRequestStatus, OwnerReservation, RestaurantInput, Page, Payment, PublicTabPage, Reservation, ReservationStatus, Restaurant, RestaurantOverview, Tab, TabPayment } from './types';
+import type { AppNotification, CardDetails, CreateReservationInput, DemoRole, NotificationsPage, DaySummary, MenuCategory, MenuItemInput, OwnerRequest, OwnerRequestInput, OwnerRequestStatus, OwnerReservation, RestaurantInput, Page, Payment, PaymentGateway, PublicTabPage, Reservation, ReservationStatus, Restaurant, RestaurantOverview, Tab, TabPayment } from './types';
 
 /**
  * Todo el estado que vive en el servidor pasa por React Query: caché, reintentos, "cargando" y
@@ -14,6 +14,7 @@ export const keys = {
   reservation: (id: string) => ['reservations', 'detail', id] as const,
   notifications: (params: object) => ['notifications', 'list', params] as const,
   unreadCount: ['notifications', 'unread-count'] as const,
+  paymentGateways: ['payment-gateways'] as const,
 };
 
 export function useRestaurants(params: { search: string; cuisine: string; page: number }) {
@@ -91,10 +92,29 @@ export function useCancelReservation() {
   });
 }
 
+/** Pasarelas que esta pantalla sabe mostrar. Mercado Pago sin clave pública no puede armar su formulario. */
+function isUsableGateway(gateway: PaymentGateway): boolean {
+  return gateway.name === 'simulated' || (gateway.name === 'mercadopago' && Boolean(gateway.publicKey));
+}
+
+/** Pasarelas habilitadas en el servidor (la primera es la predeterminada). Cambian solo con un deploy: se piden una vez. */
+export function usePaymentGateways() {
+  return useQuery({
+    queryKey: keys.paymentGateways,
+    queryFn: ({ signal }) => api.get<PaymentGateway[]>('/payment-gateways', undefined, signal),
+    select: (gateways) => gateways.filter(isUsableGateway),
+    staleTime: Infinity,
+  });
+}
+
 export interface PayInput {
   reservationId: string;
   token: string;
   idempotencyKey: string;
+  /** Sin pasarela, el servidor usa su predeterminada */
+  provider?: string;
+  /** Solo con una pasarela real: lo que su formulario informa de la tarjeta */
+  card?: CardDetails;
 }
 
 export interface PayResult {
@@ -107,8 +127,9 @@ export interface PayResult {
 export function usePayReservation() {
   const queryClient = useQueryClient();
   return useMutation<PayResult, ApiError, PayInput>({
-    mutationFn: async ({ reservationId, token, idempotencyKey }) => {
-      const response = await api.post<Payment>(`/reservations/${reservationId}/pay`, { token }, { 'Idempotency-Key': idempotencyKey });
+    // JSON.stringify omite los campos undefined: sin pasarela ni tarjeta, el cuerpo sigue siendo { token }
+    mutationFn: async ({ reservationId, token, provider, card, idempotencyKey }) => {
+      const response = await api.post<Payment>(`/reservations/${reservationId}/pay`, { token, provider, card }, { 'Idempotency-Key': idempotencyKey });
       return { payment: response.data, processing: response.status === 202, replayed: response.replayed };
     },
     // Éxito o rechazo, la reserva cambió (se confirma o se cancela por evento, unos instantes después)

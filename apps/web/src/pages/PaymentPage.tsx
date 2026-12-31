@@ -1,14 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { isSettling, usePayReservation, useReservation } from '../api/hooks';
+import { isSettling, usePaymentGateways, usePayReservation, useReservation } from '../api/hooks';
 import { Comanda } from '../components/Comanda';
+import { GatewayPicker } from '../components/GatewayPicker';
+import { type CardPaymentInput, MercadoPagoCardForm } from '../components/MercadoPagoCardForm';
 import { Button, ErrorNotice, Spinner } from '../components/ui';
 import { ApiError } from '../lib/api';
 import { failureReasonLabel, formatMoney, newIdempotencyKey, remaining } from '../lib/format';
 import { useAppDispatch } from '../store';
 import { toastActions } from '../store/toastSlice';
 
-/** Medios de prueba de la pasarela simulada. Con una pasarela real acá iría el formulario de tarjeta tokenizado. */
+/** Medios de prueba de la pasarela simulada: cada "token" le dice qué hacer. Mercado Pago usa su propio formulario. */
 const TEST_CARDS = [
   { token: 'tok_approved', label: 'Tarjeta aprobada', hint: 'El pago se aprueba al instante' },
   { token: 'tok_declined', label: 'Tarjeta rechazada', hint: 'El banco rechaza el pago: la reserva se cancela' },
@@ -33,6 +35,8 @@ export function PaymentPage() {
   const dispatch = useAppDispatch();
   const { data: reservation, error, isPending, refetch } = useReservation(id);
   const pay = usePayReservation();
+  const gateways = usePaymentGateways();
+  const [chosenGateway, setChosenGateway] = useState<string | null>(null);
   const [token, setToken] = useState<string>(TEST_CARDS[0].token);
   const timeLeft = useCountdown(reservation?.status === 'PENDING_PAYMENT' ? reservation.expiresAt : null);
 
@@ -69,6 +73,17 @@ export function PaymentPage() {
   const amount = formatMoney(reservation.depositCents, payment?.currency);
   const retryable = pay.error instanceof ApiError && (pay.error.status === 0 || pay.error.status >= 500);
 
+  // Si la lista de pasarelas no llega, se sigue como antes: las tarjetas simuladas y la pasarela predeterminada del servidor
+  const available = gateways.data ?? [];
+  const gateway = available.find((g) => g.name === chosenGateway) ?? available[0];
+  const mercadoPagoKey = gateway?.name === 'mercadopago' ? gateway.publicKey : undefined;
+
+  // Cada envío del formulario de MP trae un token nuevo (son de un solo uso): es otro intento y lleva otra clave. Repetir
+  // la clave con otro contenido es justo lo que el servidor rechaza. El doble cobro lo frena él: solo cobra un pago pendiente.
+  async function payWithCard(input: CardPaymentInput) {
+    await pay.mutateAsync({ reservationId: id, provider: 'mercadopago', ...input, idempotencyKey: newIdempotencyKey() });
+  }
+
   return (
     <div className="mx-auto grid max-w-2xl gap-6">
       <h1 className="text-3xl font-bold">
@@ -97,13 +112,7 @@ export function PaymentPage() {
       )}
 
       {reservation.status === 'PENDING_PAYMENT' && !settling && (
-        <form
-          className="grid gap-5 rounded-2xl border border-line bg-surface p-5 sm:p-6"
-          onSubmit={(e) => {
-            e.preventDefault();
-            pay.mutate({ reservationId: id, token, idempotencyKey: keyFor(token) });
-          }}
-        >
+        <section aria-label="Pago de la seña" className="grid gap-5 rounded-2xl border border-line bg-surface p-4 sm:p-6">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="font-display text-2xl font-semibold tabular-nums">{amount}</p>
             <p className={`text-sm font-medium ${timeLeft ? 'text-amber-ink' : 'text-danger'}`}>
@@ -111,23 +120,56 @@ export function PaymentPage() {
             </p>
           </div>
 
-          <fieldset className="grid gap-2">
-            <legend className="mb-1 text-sm font-semibold">Medio de pago de prueba</legend>
-            <p className="mb-1 text-xs text-muted">Es una pasarela simulada: elegí qué querés que pase. No se cobra dinero real.</p>
-            {TEST_CARDS.map((card) => (
-              <label
-                key={card.token}
-                className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${token === card.token ? 'border-sifon bg-sifon-soft' : 'border-line hover:border-sifon'}`}
-              >
-                <input type="radio" name="token" className="mt-1 shrink-0 accent-sifon" value={card.token} checked={token === card.token} onChange={() => setToken(card.token)} />
-                <span className="grid">
-                  <span className="font-medium">{card.label}</span>
-                  <span className="text-sm text-muted">{card.hint}</span>
-                </span>
-              </label>
-            ))}
-          </fieldset>
+          {gateways.isPending ? (
+            <p className="flex items-center gap-3 text-sm text-muted">
+              <Spinner small /> Cargando los medios de pago…
+            </p>
+          ) : (
+            <GatewayPicker
+              gateways={available}
+              value={gateway?.name ?? ''}
+              disabled={pay.isPending}
+              onChange={(name) => {
+                setChosenGateway(name);
+                pay.reset(); // el error del intento anterior era de la otra pasarela
+              }}
+            />
+          )}
 
+          {gateways.isPending ? null : mercadoPagoKey ? (
+            timeLeft && <MercadoPagoCardForm publicKey={mercadoPagoKey} amountCents={reservation.depositCents} onPay={payWithCard} />
+          ) : (
+            <form
+              className="grid gap-5"
+              onSubmit={(e) => {
+                e.preventDefault();
+                pay.mutate({ reservationId: id, token, provider: gateway?.name, idempotencyKey: keyFor(token) });
+              }}
+            >
+              <fieldset className="grid gap-2">
+                <legend className="mb-1 text-sm font-semibold">Medio de pago de prueba</legend>
+                <p className="mb-1 text-xs text-muted">Es una pasarela simulada: elegí qué querés que pase. No se cobra dinero real.</p>
+                {TEST_CARDS.map((card) => (
+                  <label
+                    key={card.token}
+                    className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${token === card.token ? 'border-sifon bg-sifon-soft' : 'border-line hover:border-sifon'}`}
+                  >
+                    <input type="radio" name="token" className="mt-1 shrink-0 accent-sifon" value={card.token} checked={token === card.token} onChange={() => setToken(card.token)} />
+                    <span className="grid">
+                      <span className="font-medium">{card.label}</span>
+                      <span className="text-sm text-muted">{card.hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </fieldset>
+
+              <Button type="submit" busy={pay.isPending} disabled={!timeLeft}>
+                Pagar {amount}
+              </Button>
+            </form>
+          )}
+
+          {/* Debajo del formulario: el aviso queda junto al botón que se acaba de tocar */}
           {pay.data && !pay.data.processing && pay.data.payment.status === 'FAILED' && (
             <ErrorNotice
               error={new Error(pay.data.payment.failureReason ? failureReasonLabel(pay.data.payment.failureReason) : 'La pasarela rechazó el pago.')}
@@ -140,11 +182,7 @@ export function PaymentPage() {
               title={retryable ? 'No se pudo completar el pago. No se cobró nada: podés reintentar.' : 'No se pudo procesar el pago'}
             />
           )}
-
-          <Button type="submit" busy={pay.isPending} disabled={!timeLeft}>
-            Pagar {amount}
-          </Button>
-        </form>
+        </section>
       )}
 
       {(reservation.status === 'CANCELLED' || reservation.status === 'EXPIRED') && (
